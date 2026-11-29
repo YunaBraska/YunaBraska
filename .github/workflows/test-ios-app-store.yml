@@ -3,6 +3,7 @@ name: "🧪 CI · iPhone and iPad Store"
 on:
   pull_request:
     paths:
+      - .github/workflows/wc_apple_testflight.yml
       - .github/workflows/wc_ios_app_store.yml
       - .github/workflows/test-ios-app-store.yml
       - .github/scripts/python/test/ios_app_storeTest.py

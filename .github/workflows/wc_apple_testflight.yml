@@ -1,0 +1,65 @@
+name: Apple TestFlight snapshot
+
+on:
+  workflow_call:
+    inputs:
+      app_name:
+        required: true
+        type: string
+      bundle_id:
+        required: true
+        type: string
+      ios:
+        description: Also package the universal iPhone and iPad app.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.date.outputs.version }}
+    steps:
+      - id: date
+        shell: sh
+        run: |
+          date -u '+version=%Y.%-m.%-d' >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: version
+    uses: ./.github/workflows/wc_macos_app_store.yml
+    with:
+      app_name: ${{ inputs.app_name }}
+      bundle_id: ${{ inputs.bundle_id }}
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit
+
+  upload-macos:
+    needs: macos
+    uses: ./.github/workflows/wc_macos_app_store_upload.yml
+    with:
+      app_name: ${{ inputs.app_name }}
+    secrets: inherit
+
+  ios:
+    if: inputs.ios
+    needs: version
+    uses: ./.github/workflows/wc_ios_app_store.yml
+    with:
+      app_name: ${{ inputs.app_name }}
+      bundle_id: ${{ inputs.bundle_id }}
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit
+
+  upload-ios:
+    needs: ios
+    uses: ./.github/workflows/wc_macos_app_store_upload.yml
+    with:
+      app_name: ${{ inputs.app_name }}
+      artifact_name: ios-app-store-package
+      artifact_extension: ipa
+    secrets: inherit
