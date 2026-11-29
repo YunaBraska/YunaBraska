@@ -1,0 +1,93 @@
+"""Reject known off-store payments, in-app purchases and updater markers in Store app bundles."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from zipfile import BadZipFile, ZipFile
+
+
+MARKERS = {
+    "donation or external checkout": (
+        "github.com/sponsors", "buymeacoffee.com", "ko-fi.com", "liberapay.com",
+        "patreon.com/", "paypal.com/donate", "paypal.me/", "buy.stripe.com/", "checkout.stripe.com/",
+    ),
+    "in-app purchase": ("SKPaymentQueue", "SKProductsRequest", "$s8StoreKit7ProductV8purchase"),
+    "direct updater": ("Sparkle.framework", "SUFeedURL", "SUPublicEDKey"),
+}
+ENCODED_MARKERS = {
+    reason: tuple(marker.lower().encode(encoding)
+                  for marker in markers for encoding in ("ascii", "utf-16-le", "utf-16-be"))
+    for reason, markers in MARKERS.items()
+}
+OVERLAP = max(len(marker) for markers in ENCODED_MARKERS.values() for marker in markers) - 1
+SIGNING_FILES = {"embedded.mobileprovision", "embedded.provisionprofile"}
+SIGNING_DIRECTORIES = {"_CodeSignature", "_MASReceipt"}
+
+
+def check_app(app):
+    metadata = (app / "Contents" / "Info.plist", app / "Info.plist")
+    if app.is_symlink() or not any(path.is_file() and not path.parent.is_symlink()
+                                  and not path.is_symlink() for path in metadata):
+        raise ValueError(f"Missing app bundle metadata: {app}")
+
+    def fail(error):
+        raise error
+
+    for directory, children, names in os.walk(app, onerror=fail):
+        children[:] = sorted(set(children) - SIGNING_DIRECTORIES)
+        for name in children + sorted(set(names) - SIGNING_FILES):
+            path = Path(directory) / name
+            relative = path.relative_to(app)
+            if name.lower() == "sparkle.framework":
+                yield relative, "direct updater"
+            elif path.suffix.lower() == ".storekit":
+                yield relative, "in-app purchase configuration"
+            elif not path.is_symlink() and path.is_file():
+                pending = dict(ENCODED_MARKERS)
+                tail = b""
+                with path.open("rb") as content:
+                    while pending and (chunk := content.read(1024 * 1024)):
+                        data = tail + chunk.lower()
+                        for reason in tuple(pending):
+                            if any(marker in data for marker in pending[reason]):
+                                yield relative, reason
+                                del pending[reason]
+                        tail = data[-OVERLAP:]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("artifact", type=Path, help="An Apple Store .pkg, .ipa or unpacked .app")
+    args = parser.parse_args()
+    failed = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="apple-store-policy-") as temporary:
+            staging = Path(temporary) / "package"
+            artifact = args.artifact
+            if artifact.suffix == ".app":
+                apps = [artifact]
+            elif artifact.suffix == ".ipa":
+                with ZipFile(artifact) as archive:
+                    archive.extractall(staging)
+                apps = list(staging.glob("Payload/*.app"))
+            elif artifact.suffix == ".pkg":
+                subprocess.run(["/usr/sbin/pkgutil", "--expand-full", str(artifact), str(staging)], check=True)
+                apps = list(staging.glob("*.pkg/Payload/*.app"))
+            else:
+                raise ValueError(f"Unsupported Store artifact extension: {artifact.suffix}")
+            if len(apps) != 1:
+                raise ValueError(f"Expected one top-level app, found {len(apps)}")
+            for path, reason in check_app(apps[0]):
+                print(f"Store policy violation: {reason} in {path}", file=sys.stderr)
+                failed = True
+    except (OSError, ValueError, BadZipFile, subprocess.CalledProcessError) as error:
+        print(f"Cannot check Store artifact: {error}", file=sys.stderr)
+        return 2
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3,8 +3,12 @@ name: "🧪 CI · iPhone and iPad Store"
 on:
   pull_request:
     paths:
+      - .github/workflows/wc_apple_testflight.yml
       - .github/workflows/wc_ios_app_store.yml
+      - .github/workflows/wc_macos_app_store_upload.yml
       - .github/workflows/test-ios-app-store.yml
+      - .github/actions/check-apple-store/**
+      - .github/scripts/python/test/apple_store_policyTest.py
       - .github/scripts/python/test/ios_app_storeTest.py
       - IOS_APP_STORE.md
 
@@ -13,11 +17,27 @@ permissions:
 
 jobs:
   contract:
-    runs-on: ubuntu-24.04
+    runs-on: macos-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
       - name: Verify Store packaging contract
-        run: python3 .github/scripts/python/test/ios_app_storeTest.py -v
+        run: |
+          python3 .github/scripts/python/test/ios_app_storeTest.py -v
+          python3 .github/scripts/python/test/apple_store_policyTest.py -v
+      - name: Prepare a clean Store policy fixture
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import plistlib
+          from zipfile import ZipFile
+
+          with ZipFile(Path(os.environ["RUNNER_TEMP"]) / "StorePolicyFixture.ipa", "w") as package:
+              package.writestr("Payload/Fixture.app/Info.plist", plistlib.dumps({"CFBundleExecutable": "Fixture"}))
+          PY
+      - uses: $/.github/actions/check-apple-store
+        with:
+          package: ${{ runner.temp }}/StorePolicyFixture.ipa

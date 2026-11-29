@@ -1,0 +1,13 @@
+name: Check Apple Store bundle policy
+description: Reject known payment and direct updater markers in an Apple Store app bundle.
+inputs:
+  package:
+    description: Path to the exact signed .pkg or .ipa intended for upload.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        PACKAGE: ${{ inputs.package }}
+      run: python3 "${GITHUB_ACTION_PATH}/app-policy.py" "${PACKAGE}"

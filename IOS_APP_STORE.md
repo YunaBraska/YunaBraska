@@ -1,6 +1,8 @@
 # iPhone and iPad App Store CI/CD
 
-The iPhone and iPad channel shares the stable-release boundary with direct downloads and macOS Store packages. A snapshot does not create an IPA, upload a build, tag a release or update a product page.
+The iPhone and iPad use one signed IPA. A stable release can upload that IPA for the App Store. Products that opt into TestFlight can also upload a beta after a successful main-branch snapshot. Neither upload submits an app for review.
+
+For products with the standard Store packaging scripts, call `wc_apple_testflight.yml` after the snapshot check. Set `app_name` and `bundle_id`, and enable `ios` only for products that ship on iPhone and iPad. The beta uses the UTC date without leading zeros and the package workflow's build number. It creates no GitHub tag or release and does not select a build for the public listing. A new dispatch creates a new build number. In App Store Connect, enable automatic distribution on an internal TestFlight group to give its existing testers access after Apple processes a compliant build. This does not invite anyone to test.
 
 ```mermaid
 flowchart LR
@@ -11,7 +13,7 @@ flowchart LR
   P --> U[Shared App Store Connect upload]
 ```
 
-The package workflow validates one signed arm64 IPA. It requires the registered bundle identifier, the stable marketing version, the GitHub run build number, an embedded Store profile and exactly the iPhone and iPad device families. The existing `wc_macos_app_store_upload.yml` uploads the IPA and does not submit App Review.
+The package workflow validates one signed arm64 IPA. It requires the registered bundle identifier, the stable marketing version, the GitHub run build number, an embedded Store profile and exactly the iPhone and iPad device families. The shared upload workflow inspects the exact signed IPA for known external payment links, in-app purchase APIs or configuration, and Sparkle before it uploads the build. This also applies to TestFlight. Product tests still own runtime verification. The workflow does not submit builds for App Review.
 
 ## Product contract
 

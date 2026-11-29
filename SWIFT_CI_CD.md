@@ -23,7 +23,7 @@ Every build checks out one commit, resolves one version, tests it, creates a uni
 
 Release detection ignores documentation, tests, examples, and `.github`. It releases for every other changed tracked file. A version with a hyphen is a GitHub pre-release.
 
-Snapshots never create GitHub tags, GitHub releases, Sparkle feeds, Homebrew updates, or App Store packages. Their stable snapshot coordinate is intentionally reused; the current package files are retained as a one-day Actions artifact for inspection. Stable tags are the only version source, so an old pre-release or a historical bad snapshot tag cannot change the next snapshot line.
+Snapshots never create GitHub tags, GitHub releases, Sparkle feeds, or Homebrew updates. Their snapshot coordinate is reused and the package files are retained as a one-day Actions artifact. An app can opt into a separate [internal TestFlight upload](IOS_APP_STORE.md) after its successful main snapshot. This does not submit a public Store version. Stable tags remain the version source for the direct release.
 
 Reusable workflows declare the smallest permission ceiling needed by their nested jobs: `contents: read` for the build, and `actions: read` plus `contents: write` for the release. A caller may reduce that ceiling but cannot raise it; this is required for reusable workflows that call another reusable workflow.
 
