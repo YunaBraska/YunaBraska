@@ -13,7 +13,7 @@ flowchart LR
   P --> U[Shared App Store Connect upload]
 ```
 
-The package workflow validates one signed arm64 IPA. It requires the registered bundle identifier, the stable marketing version, the GitHub run build number, an embedded Store profile and exactly the iPhone and iPad device families. The existing `wc_macos_app_store_upload.yml` uploads the IPA and does not submit App Review.
+The package workflow validates one signed arm64 IPA. It requires the registered bundle identifier, the stable marketing version, the GitHub run build number, an embedded Store profile and exactly the iPhone and iPad device families. The shared upload workflow inspects the exact signed IPA for known external payment links, in-app purchase APIs or configuration, and Sparkle before it uploads the build. This also applies to TestFlight. Product tests still own runtime verification. The workflow does not submit builds for App Review.
 
 ## Product contract
 

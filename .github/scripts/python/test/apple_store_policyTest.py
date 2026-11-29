@@ -1,0 +1,129 @@
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[4]
+CHECK = ROOT / ".github/actions/check-apple-store/app-policy.py"
+
+
+class AppleStorePolicyTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.app = self.directory / "Fixture.app"
+        self.app.mkdir()
+
+    def write(self, path, value):
+        item = self.app / path
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.write_bytes(value)
+
+    def check(self, artifact=None):
+        return subprocess.run([sys.executable, str(CHECK), str(artifact or self.app)],
+                              capture_output=True, text=True)
+
+    def test_accepts_store_app_with_source_privacy_and_rating_links(self):
+        self.write("Info.plist", plistlib.dumps({"CFBundleExecutable": "Fixture"}))
+        self.write("Fixture", b"https://github.com/owner/project https://example.org/privacy SKStoreReviewController")
+        self.write("_CodeSignature/CodeResources", b"https://github.com/sponsors/owner")
+        self.write("embedded.mobileprovision", b"https://github.com/sponsors/owner")
+        self.write("_MASReceipt/receipt", b"SKPaymentQueue")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_rejects_mac_updater_frameworks_and_feed_configuration(self):
+        self.write("Contents/Info.plist", plistlib.dumps({"SUFeedURL": "https://example.org/feed.xml"},
+                                                       fmt=plistlib.FMT_BINARY))
+        (self.app / "Contents/Frameworks/Sparkle.framework").mkdir(parents=True)
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Contents/Frameworks/Sparkle.framework", result.stderr)
+        self.assertIn("Contents/Info.plist", result.stderr)
+
+    def test_rejects_in_app_purchase_apis_and_configuration(self):
+        self.write("Info.plist", plistlib.dumps({"CFBundleExecutable": "Fixture"}))
+        self.write("Frameworks/Plugin.framework/Plugin", b"$s8StoreKit7ProductV8purchase7options")
+        self.write("PlugIns/Widget.appex/Widget", b"SKPaymentQueue")
+        self.write("Products.storekit", b"{}")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for path in ("Plugin.framework/Plugin", "Widget.appex/Widget", "Products.storekit"):
+            self.assertIn(path, result.stderr)
+
+    def test_rejects_ascii_and_utf16_links_in_bundle_resources(self):
+        self.write("Contents/Info.plist", plistlib.dumps({"CFBundleExecutable": "Fixture"}))
+        self.write("Contents/Resources/settings.qml", b"https://BUY.STRIPE.COM/check")
+        self.write("Contents/Resources/program.dll",
+                   b"\0" * (1024 * 1024 - 7) + "https://buymeacoffee.com/owner".encode("utf-16-le"))
+        self.write("Contents/Resources/labels.plist",
+                   plistlib.dumps({"link": "https://ko-fi.com/owner".encode("utf-16-be")}, fmt=plistlib.FMT_BINARY))
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for item in ("settings.qml", "program.dll", "labels.plist"):
+            self.assertIn(item, result.stderr)
+
+    def test_missing_bundle_fails_closed(self):
+        result = self.check()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Missing app bundle metadata", result.stderr)
+
+    def test_checks_the_ipa_payload_instead_of_an_adjacent_app(self):
+        package = self.directory / "Fixture.ipa"
+        with ZipFile(package, "w") as archive:
+            archive.writestr("Payload/Fixture.app/Info.plist", plistlib.dumps({"CFBundleExecutable": "Fixture"}))
+            archive.writestr("Payload/Fixture.app/Fixture", "$s8StoreKit7ProductV8purchase7options")
+        result = self.check(package)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("in-app purchase", result.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Apple productbuild and pkgutil are required")
+    def test_checks_the_mac_installer_payload(self):
+        self.write("Contents/Info.plist",
+                   plistlib.dumps({"CFBundleIdentifier": "org.example.fixture", "CFBundleVersion": "1",
+                                   "CFBundleExecutable": "Fixture"}))
+        self.write("Contents/Resources/donation.html", b"https://github.com/sponsors/owner")
+        executable = self.app / "Contents/MacOS/Fixture"
+        executable.parent.mkdir()
+        shutil.copy("/usr/bin/true", executable)
+        package = self.directory / "Fixture.pkg"
+        subprocess.run(["/usr/bin/productbuild", "--component", str(self.app), "/Applications", str(package)],
+                       check=True, capture_output=True)
+        result = self.check(package)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Contents/Resources/donation.html", result.stderr)
+
+    def test_rejects_an_archive_with_two_top_level_apps(self):
+        package = self.directory / "Fixture.ipa"
+        with ZipFile(package, "w") as archive:
+            for name in ("First", "Second"):
+                archive.writestr(f"Payload/{name}.app/Info.plist", b"{}")
+        result = self.check(package)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Expected one top-level app, found 2", result.stderr)
+
+    def test_invalid_ipa_fails_closed(self):
+        package = self.directory / "Invalid.ipa"
+        package.write_bytes(b"not an archive")
+        result = self.check(package)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Cannot check Store artifact", result.stderr)
+
+    def test_checks_the_selected_package_before_apple_receives_it(self):
+        workflow = (ROOT / ".github/workflows/wc_macos_app_store_upload.yml").read_text()
+        gate = workflow.index("uses: $/.github/actions/check-apple-store")
+        credentials = workflow.index("API_PRIVATE_KEY:")
+        self.assertLess(gate, credentials)
+        self.assertLess(credentials, workflow.index("xcrun altool --upload-package"))
+        self.assertIn("package: ${{ steps.package.outputs.path }}", workflow)
+        self.assertIn("PACKAGE: ${{ steps.package.outputs.path }}", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()
