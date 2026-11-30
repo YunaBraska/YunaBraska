@@ -289,19 +289,21 @@ jobs:
               fi
               if [ "${dry_run}" = "true" ]; then
                 echo "Would merge ${repository}#${pr}."
-              elif gh pr merge "${pr}" --repo "${repository}" --squash --delete-branch --admin >/dev/null 2>&1; then
+              elif merge_output=$(gh pr merge "${pr}" --repo "${repository}" --squash --delete-branch --admin 2>&1); then
                 echo "Merged ${repository}#${pr}."
               else
-                state=$(gh pr view "${pr}" --repo "${repository}" --json state,mergeStateStatus --jq '.state + ":" + .mergeStateStatus')
-                case "${state}" in
-                  OPEN:BEHIND|OPEN:BLOCKED|OPEN:DIRTY|OPEN:UNSTABLE|OPEN:UNKNOWN)
-                    echo "${repository}#${pr} is not ready to merge; leaving it open."
-                    ;;
-                  *)
-                    echo "Could not merge ${repository}#${pr}." >&2
-                    failures=$((failures + 1))
-                    ;;
-                esac
+                merge_exit=$?
+                printf 'Merge attempt for %s#%s failed (gh exit %s):\n' "${repository}" "${pr}" "${merge_exit}" >&2
+                printf '%s\n' "${merge_output:-No diagnostic returned by gh.}" | sed 's/^/  gh: /' >&2
+                if state=$(gh pr view "${pr}" --repo "${repository}" --json state,mergeStateStatus --jq '.state + ":" + .mergeStateStatus'); then
+                  case "${state}" in
+                    OPEN:BEHIND|OPEN:BLOCKED|OPEN:DIRTY|OPEN:UNSTABLE|OPEN:UNKNOWN)
+                      echo "${repository}#${pr} is not ready to merge; leaving it open."
+                      continue
+                      ;;
+                  esac
+                fi
+                failures=$((failures + 1))
               fi
             done <<EOF
           ${prs}
