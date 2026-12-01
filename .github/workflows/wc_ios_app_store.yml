@@ -173,7 +173,7 @@ jobs:
           fi
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${plist}")
           test -x "${app}/${executable}"
-          lipo -verify_arch arm64 "${app}/${executable}"
+          xcrun lipo "${app}/${executable}" -verify_arch arm64
           for forbidden_domain in github.com/sponsors buymeacoffee.com ko-fi.com liberapay.com; do
             if find "${app}" -type f ! -path '*/_CodeSignature/*' ! -name embedded.mobileprovision -exec strings {} + | grep -Fq "${forbidden_domain}"; then
               printf '%s\n' "Store app must not contain ${forbidden_domain}." >&2
