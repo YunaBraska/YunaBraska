@@ -17,7 +17,6 @@ permissions: {}
 jobs:
   release:
     permissions:
-      actions: read
       contents: write
     uses: ./.github/workflows/wc_github_create_release.yml
     with:
