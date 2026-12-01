@@ -160,6 +160,7 @@ jobs:
       - app_store_upload
     if: >-
       always() &&
+      needs.build.result == 'success' &&
       needs.build.outputs.dry_run == 'false' &&
       (inputs.app_store_bundle_id == '' || needs.app_store_upload.result == 'success')
     uses: ./.github/workflows/wc_swift_create_github_release.yml

@@ -170,7 +170,8 @@ class CanonicalReleaseTest(unittest.TestCase):
         result, state = self.publish(notes_prefix=prefix)
         self.assertEqual(result.returncode, 0, result.stderr)
         create = next(call["args"] for call in state["calls"] if call["args"][:2] == ["release", "create"])
-        self.assertEqual(create[create.index("--notes-start") + 1], prefix)
+        self.assertIn("--notes", create)
+        self.assertEqual(create[create.index("--notes") + 1], prefix)
         self.assertIn("--generate-notes", create)
 
     def test_note_prefix_and_complete_notes_file_are_mutually_exclusive(self):

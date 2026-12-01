@@ -41,17 +41,10 @@ on:
         description: Optional repository publisher credential with Contents and Workflows write access.
         required: false
 
-permissions:
-  actions: read
-  contents: write
-
 jobs:
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      actions: read
-      contents: write
     steps:
       - name: "📥 Download Release Assets"
         if: inputs.artifact_name != ''
@@ -59,7 +52,7 @@ jobs:
         with:
           name: ${{ inputs.artifact_name }}
           path: ${{ inputs.artifact_path }}
-          github-token: ${{ github.token }}
+          github-token: ${{ inputs.run_id != '' && inputs.run_id != github.run_id && github.token || '' }}
           run-id: ${{ inputs.run_id || github.run_id }}
 
       - name: "🏷️ GitHub Release [${{ inputs.version }}]"
@@ -132,7 +125,7 @@ jobs:
             set -- "$@" --notes-file "${notes_path}"
           else
             if [ -n "${RELEASE_NOTES_PREFIX}" ]; then
-              set -- "$@" --notes-start "${RELEASE_NOTES_PREFIX}"
+              set -- "$@" --notes "${RELEASE_NOTES_PREFIX}"
             fi
             set -- "$@" --generate-notes
           fi

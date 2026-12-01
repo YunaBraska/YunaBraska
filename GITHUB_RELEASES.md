@@ -15,5 +15,9 @@ The shared publisher then creates a draft with the exact version as its title,
 uploads every prepared asset, and publishes only after upload succeeds. If a
 new publication fails, it removes its draft and new tag.
 
+Call the publisher with `contents: write`. Node releases have no artifact to
+download. Artifacts from the current run use the native Actions download.
+Only callers that pass a different build `run_id` also need `actions: read`.
+
 This separation keeps package layout product-specific while version identity,
 publication order, rollback, and snapshot policy have one owner.
