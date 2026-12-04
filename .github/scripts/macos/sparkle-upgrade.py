@@ -136,7 +136,7 @@ def upgrade(baseline, candidate, profile, report):
             with serve_candidate(candidate):
                 result = subprocess.run(["xcrun", "swift", str(Path(__file__).with_suffix(".swift")),
                                          str(installed), identifier, version],
-                                        text=True, capture_output=True, timeout=160)
+                                        text=True, capture_output=True, timeout=210)
                 (report / "sparkle.log").write_text(result.stdout + result.stderr)
                 require(result.returncode == 0, f"Sparkle could not upgrade:\n{result.stdout}{result.stderr}")
         finally:

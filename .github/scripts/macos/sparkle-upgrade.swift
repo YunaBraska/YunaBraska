@@ -100,8 +100,12 @@ let replaced = wait(75) { () -> Bool? in
 guard replaced == true else {
     fail("Sparkle didn't replace the installed bundle. Present: \(controls(application).map(\.1))")
 }
-guard let relaunched = wait(15, { running().flatMap { $0.processIdentifier == original.processIdentifier ? nil : $0 } }) else {
-    fail("Sparkle didn't relaunch the upgraded app")
+guard let relaunched = wait(25, { () -> NSRunningApplication? in
+    guard let app = running(), app.processIdentifier != original.processIdentifier,
+          app.isFinishedLaunching else { return nil }
+    return app
+}) else {
+    fail("The upgraded app didn't finish relaunching")
 }
 _ = relaunched.terminate()
 guard wait(10, { running() == nil ? true : nil }) == true else { fail("Updated app didn't quit") }
