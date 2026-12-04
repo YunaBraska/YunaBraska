@@ -61,6 +61,30 @@ finish()
 
 
 class CanonicalReleaseTest(unittest.TestCase):
+    def test_signed_preflight_only_accepts_manual_default_branch_with_update_key(self):
+        workflow = (ROOT / ".github/workflows/wc_swift_release.yml").read_text()
+        step = workflow.split('id: release_info\n', 1)[1].split('\n  build:', 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        script = script.replace("${{ inputs.force }}", "false").replace("${{ steps.latest_tag.outputs.latest_tag }}", "")
+        for event, ref, key, expected in (
+            ("workflow_dispatch", "refs/heads/main", "public-key", 0),
+            ("schedule", "refs/heads/main", "public-key", 1),
+            ("workflow_dispatch", "refs/heads/topic", "public-key", 1),
+            ("workflow_dispatch", "refs/heads/main", "", 1),
+        ):
+            with self.subTest(event=event, ref=ref, key=key), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                env = dict(os.environ, PREFLIGHT="true", TRIGGER=event, DEFAULT_BRANCH="main",
+                           GITHUB_REF=ref, UPDATE_PUBLIC_KEY=key, GITHUB_OUTPUT=str(output))
+                result = subprocess.run(["sh", "-c", script], env=env, text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 0:
+                    self.assertEqual(output.read_text(), "dry_run=false\n")
+                else:
+                    self.assertFalse(output.exists())
+        self.assertIn("inputs.macos_preflight == false &&", workflow.split("\n  app_store_package:\n")[1])
+        self.assertIn("!inputs.macos_preflight &&", workflow.split("\n  release:\n")[1])
+
     def publish(self, custom_token="", historical=False, fail_upload=False, existing_tag=False, version=VERSION,
                 assets=True, notes_file="", notes_prefix=""):
         caller = (ROOT / ".github/workflows/wc_swift_release.yml").read_text()

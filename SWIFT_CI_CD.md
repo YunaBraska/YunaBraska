@@ -103,6 +103,12 @@ The common build removes the private update key before snapshot packaging. Repos
 
 The app package owns its Sparkle integration. It embeds the public key and feed URL, packages the Sparkle framework, writes a signed `appcast.xml` for the notarized DMG, and verifies that feed before upload. The common release workflow creates a draft, uploads every file in `dist`, then publishes it. If that upload or publication fails, it deletes its own draft and tag without deleting a pre-existing tag. The appcast and matching DMG therefore become visible together. This keeps product UI and package layout local while sharing key validation and publication.
 
+### Signed update preflight
+
+The normal release workflow accepts `macos_preflight: true` only on a manual run of the default branch. It uses the same signing and notarization steps as a release. GitHub publication and both Apple Store jobs are skipped. The package script uses `MACOS_UPDATE_DOWNLOAD_URL_PREFIX` when set to sign a feed for the local test server without changing the app bundle or signed update payload.
+
+The disposable runner installs the previous stable Sparkle package, seeds the fixture at `.github/macos-upgrade-profile.json`, and accepts Sparkle's native update prompt. The check requires a new process after installation, the candidate's signature and code hash, and the same stored preferences after relaunch. The fixture has a `values` object with real product preferences. Without `file` it targets the bundle's UserDefaults domain. For a JSON profile, `file` is relative to the runner account's `Library` directory. Only synthetic non-secret preferences belong in the fixture. The report proves the upgrade and persistence, not hardware permission behavior.
+
 ## Homebrew
 
 The app repository never writes the tap. Add these two markers to its cask or formula:

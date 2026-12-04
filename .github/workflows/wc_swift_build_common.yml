@@ -23,6 +23,10 @@ on:
         required: false
         default: ''
         type: string
+      macos_preflight:
+        description: Use the local update feed in a signed preflight.
+        default: false
+        type: boolean
     secrets:
       MACOS_SIGNING_CERTIFICATE:
         required: false
@@ -231,6 +235,7 @@ jobs:
           MACOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
           MACOS_UPDATE_PRIVATE_KEY: ${{ inputs.dry_run == false && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
           MACOS_UPDATE_PUBLIC_KEY: ${{ inputs.dry_run == false && inputs.macos_update_public_key || '' }}
+          MACOS_UPDATE_DOWNLOAD_URL_PREFIX: ${{ inputs.macos_preflight && 'http://127.0.0.1:8765/' || '' }}
         run: sh scripts/package.sh "${{ steps.version_info.outputs.version }}"
 
       - name: "🔍 Check Packages"
