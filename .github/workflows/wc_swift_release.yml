@@ -8,6 +8,10 @@ on:
         required: false
         default: false
         type: boolean
+      macos_preflight:
+        description: Test a signed direct update without publishing anything.
+        default: false
+        type: boolean
       release_notes_prefix:
         description: Optional text prepended to automatically generated release notes.
         required: false
@@ -99,10 +103,25 @@ jobs:
       - name: "🏷️ Release Mode"
         id: release_info
         shell: sh
+        env:
+          PREFLIGHT: ${{ inputs.macos_preflight }}
+          TRIGGER: ${{ github.event_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          UPDATE_PUBLIC_KEY: ${{ inputs.macos_update_public_key }}
         run: |
           set -eu
           dry_run=true
-          if [ "${{ inputs.force }}" = 'true' ] || [ -z "${{ steps.latest_tag.outputs.latest_tag }}" ]; then
+          if [ "$PREFLIGHT" = true ]; then
+            if [ "$TRIGGER" != workflow_dispatch ] || [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+              printf 'Signed preflight requires a manual run on the default branch.\n' >&2
+              exit 1
+            fi
+            if [ -z "$UPDATE_PUBLIC_KEY" ]; then
+              printf 'Signed preflight requires a configured Sparkle update key.\n' >&2
+              exit 1
+            fi
+            dry_run=false
+          elif [ "${{ inputs.force }}" = 'true' ] || [ -z "${{ steps.latest_tag.outputs.latest_tag }}" ]; then
             dry_run=false
           elif git diff --name-only "${{ steps.latest_tag.outputs.latest_tag }}"..HEAD | while IFS= read -r path; do
             case "${path}" in
@@ -132,11 +151,64 @@ jobs:
       dry_run: ${{ needs.mode.outputs.dry_run == 'true' }}
       upload_artifact: true
       macos_update_public_key: ${{ inputs.macos_update_public_key }}
+      macos_preflight: ${{ inputs.macos_preflight }}
     secrets: inherit
+
+  macos-upgrade:
+    needs: build
+    if: inputs.macos_preflight
+    runs-on: macos-15
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ needs.build.outputs.commit_sha }}
+          path: product
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/macos
+          path: workflows
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: build-workspace
+          path: ${{ runner.temp }}/candidate
+      - name: Download the previous stable update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: sh
+        run: |
+          set -eu
+          root="$RUNNER_TEMP/baseline"
+          tag=$(gh release view --json tagName,isDraft,isPrerelease \
+            --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
+          test -n "$tag"
+          gh release download "$tag" --dir "$root" --pattern appcast.xml
+          asset=$(python3 workflows/.github/scripts/macos/sparkle-upgrade.py --read-feed "$root/appcast.xml")
+          gh release download "$tag" --dir "$root" --pattern "$asset"
+      - name: Install update and verify the existing profile
+        shell: sh
+        run: |
+          set -eu
+          python3 workflows/.github/scripts/macos/sparkle-upgrade.py \
+            --baseline "$RUNNER_TEMP/baseline" --candidate "$RUNNER_TEMP/candidate" \
+            --profile product/.github/macos-upgrade-profile.json --report "$RUNNER_TEMP/upgrade-proof"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: macos-sparkle-preflight
+          path: ${{ runner.temp }}/upgrade-proof
+          retention-days: 7
 
   app_store_package:
     needs: build
-    if: needs.build.outputs.dry_run == 'false' && inputs.app_store_bundle_id != ''
+    if: inputs.macos_preflight == false && needs.build.outputs.dry_run == 'false' && inputs.app_store_bundle_id != ''
     uses: ./.github/workflows/wc_macos_app_store.yml
     with:
       app_name: ${{ inputs.app_store_app_name }}
@@ -160,6 +232,7 @@ jobs:
       - app_store_upload
     if: >-
       always() &&
+      !inputs.macos_preflight &&
       needs.build.result == 'success' &&
       needs.build.outputs.dry_run == 'false' &&
       (inputs.app_store_bundle_id == '' || needs.app_store_upload.result == 'success')
