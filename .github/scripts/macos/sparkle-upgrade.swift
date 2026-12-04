@@ -36,8 +36,14 @@ func controls(_ application: AXUIElement) -> [(AXUIElement, String)] {
     return windows.flatMap { buttons($0) }
 }
 
-func press(_ button: (AXUIElement, String)) {
+func press(_ button: (AXUIElement, String), mayQuit: Bool = false) {
     let result = AXUIElementPerformAction(button.0, kAXPressAction as CFString)
+    if mayQuit && result == .cannotComplete {
+        // The confirmation can quit the app before it replies to Accessibility.
+        // The installed version, signature and new process still have to match.
+        print("Accessibility disconnected during relaunch confirmation. Waiting for the installed app.")
+        return
+    }
     guard result == .success else { fail("Couldn't press \(button.1): \(result.rawValue)") }
     print("Pressed \(button.1)")
 }
@@ -88,7 +94,7 @@ let replaced = wait(75) { () -> Bool? in
        let button = controls(application).first(where: {
            ["Install and Relaunch", "Installieren und neu starten", "SUStatusInstallAndRelaunch"].contains($0.1)
        }) {
-        press(button)
+        press(button, mayQuit: true)
         confirmedRelaunch = true
     }
     let info = path.appendingPathComponent("Contents/Info.plist")
