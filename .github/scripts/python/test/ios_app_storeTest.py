@@ -32,7 +32,7 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
             "IOS_APP_STORE_PROFILE",
             "scripts/package-ios-app-store.sh",
             "dist/app-store/${APP_NAME}.ipa",
-            "lipo -verify_arch arm64",
+            'xcrun lipo "${app}/${executable}" -verify_arch arm64',
             "UIDeviceFamily:0",
             "UIDeviceFamily:1",
             "codesign --verify --deep --strict",

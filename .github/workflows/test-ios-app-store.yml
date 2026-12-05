@@ -38,6 +38,6 @@ jobs:
           with ZipFile(Path(os.environ["RUNNER_TEMP"]) / "StorePolicyFixture.ipa", "w") as package:
               package.writestr("Payload/Fixture.app/Info.plist", plistlib.dumps({"CFBundleExecutable": "Fixture"}))
           PY
-      - uses: $/.github/actions/check-apple-store
+      - uses: ./.github/actions/check-apple-store
         with:
           package: ${{ runner.temp }}/StorePolicyFixture.ipa
