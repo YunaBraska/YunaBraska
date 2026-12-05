@@ -70,6 +70,12 @@ them after a merge. A pull request that changes source and product-page inputs
 runs both workflows. This keeps page editing fast without reducing code or
 package validation.
 
+The [product catalog](.github/product-pages/product_catalog.yml) is the source
+for every product site's **More apps** menu. The Pages workflow stages it and
+the shared menu include from its own pinned revision. The include sorts by name
+and omits the current product. After changing the catalog, update the Pages
+workflow pins and redeploy the product sites so they all use the same list.
+
 The tap updater runs daily at 20:00 UTC, supports manual dry runs, updates only
 declared stable release assets, and opens one `bot/maintenance-homebrew` PR.
 It then dispatches its PR build for that exact branch commit. GitHub can
