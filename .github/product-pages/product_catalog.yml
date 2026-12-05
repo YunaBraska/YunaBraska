@@ -1,0 +1,21 @@
+- name: Aven
+  url: https://yunabraska.github.io/Aven/
+  summary: Voice companion for focused work
+- name: IssueLight
+  url: https://yunabraska.github.io/issuelight/
+  summary: Infrastructure alerts in the menu bar
+- name: PearchHA
+  url: https://yunabraska.github.io/pearch_ha/
+  summary: Home Assistant in the menu bar
+- name: PodLord
+  url: https://yunabraska.github.io/podlord/
+  summary: Kubernetes desktop control center
+- name: Sentrio
+  url: https://yunabraska.github.io/Sentrio/
+  summary: Audio routing and BusyLight control
+- name: SquadSpeak
+  url: https://yunabraska.github.io/SquadSpeak/
+  summary: Private voice and chat
+- name: Viamiora
+  url: https://yunabraska.github.io/Viamiora/
+  summary: Meetings for HTTPS Mividas portals

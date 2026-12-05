@@ -34,6 +34,29 @@ jobs:
     steps:
       - name: "🧑‍💻 Checkout"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: "📚 Checkout the shared product catalog"
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: .github/product-pages
+          path: .shared-product-pages
+          persist-credentials: false
+
+      - name: "📚 Stage the product catalog"
+        shell: sh
+        env:
+          PAGE_SOURCE: ${{ inputs.source }}
+        run: |
+          set -eu
+          shared=.shared-product-pages/.github/product-pages
+          test ! -e "$PAGE_SOURCE/_data/product_catalog.yml"
+          test ! -e "$PAGE_SOURCE/_includes/portfolio-menu.html"
+          install -D -m 644 "$shared/product_catalog.yml" "$PAGE_SOURCE/_data/product_catalog.yml"
+          install -D -m 644 "$shared/portfolio-menu.html" "$PAGE_SOURCE/_includes/portfolio-menu.html"
 
       - name: "📖 Configure Pages"
         id: pages

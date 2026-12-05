@@ -1,0 +1,11 @@
+<details class="product-menu">
+  <summary>More apps</summary>
+  <div class="product-menu-panel">
+    {% assign products = site.data.product_catalog | sort_natural: 'name' %}
+    {% for product in products %}
+      {% unless product.name == site.product %}
+        <a href="{{ product.url | escape }}"><strong>{{ product.name | escape }}</strong><span>{{ product.summary | escape }}</span></a>
+      {% endunless %}
+    {% endfor %}
+  </div>
+</details>
