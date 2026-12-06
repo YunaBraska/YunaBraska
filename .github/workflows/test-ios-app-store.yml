@@ -17,14 +17,21 @@ permissions:
 
 jobs:
   contract:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
       - name: Verify Store packaging contract
         run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          printf 'iPhoneOS SDK: %s\n' "$sdk"
+          test "${sdk%%.*}" -ge 27
           python3 .github/scripts/python/test/ios_app_storeTest.py -v
           python3 .github/scripts/python/test/apple_store_policyTest.py -v
       - name: Prepare a clean Store policy fixture

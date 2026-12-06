@@ -1,8 +1,8 @@
 name: Check Apple Store bundle policy
-description: Reject known payment and direct updater markers in an Apple Store app bundle.
+description: Check known payment, updater, iOS privacy and localization issues in the exact Store package.
 inputs:
   package:
-    description: Path to the exact signed .pkg or .ipa intended for upload.
+    description: Path to the .pkg, .ipa, or built .app to check.
     required: true
 runs:
   using: composite
