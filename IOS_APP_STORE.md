@@ -31,7 +31,7 @@ dist/app-store/<App>.ipa
 
 Product code owns its toolchain, app resources, runtime tests and platform-specific entitlements. The reusable workflow owns certificate import, profile matching, final IPA validation, artifact retention and upload compatibility. Product adapters must compile donation links out when `APP_STORE_BUILD=1`. The shared validation rejects IPAs containing donation links to GitHub Sponsors, Buy Me a Coffee, Ko-fi, or Liberapay. Direct distributions may retain them.
 
-The device build runs on GitHub's standard `xcode-27` runner and checks that the IPA was built with the iOS 27 SDK or later, ahead of [Apple's April 2027 requirement](https://developer.apple.com/app-store/submitting/). The SDK floor does not raise an app's deployment target.
+The device build uses the newest stable Xcode installed on GitHub's standard `xcode-27` runner, not the runner's default Xcode. It records the active SDK and checks the IPA's SDK is at least 27, ahead of [Apple's April 2027 requirement](https://developer.apple.com/app-store/submitting/). The SDK floor does not raise an app's deployment target.
 
 The shared policy check also rejects nested `.lproj` directories, UN M.49 region codes, and the known App Store Connect rejection of `cnr` in native iOS localization declarations. Use [Apple's bundle language IDs](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPInternational/LanguageandLocaleIDs/LanguageandLocaleIDs.html) for native resources. App-managed translations do not need to be removed or relabeled when their language is not accepted as a native bundle localization.
 
