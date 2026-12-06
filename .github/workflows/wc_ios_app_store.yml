@@ -41,7 +41,7 @@ permissions:
 jobs:
   package:
     name: "🛍️ package"
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 210
     permissions:
       contents: read
@@ -55,6 +55,15 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
           submodules: recursive
+
+      - name: Require iOS device SDK 27 or later
+        shell: sh
+        run: |
+          set -eu
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          printf 'iPhoneOS SDK: %s\n' "$sdk"
+          test "${sdk%%.*}" -ge 27
 
       - name: "🏷️ Resolve Version"
         id: version
@@ -161,6 +170,11 @@ jobs:
           app=$(find "${stage}/Payload" -mindepth 1 -maxdepth 1 -type d -name '*.app' -print -quit)
           plist="${app}/Info.plist"
           test -f "${plist}"
+          sdk=$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "${plist}")
+          printf 'Packaged SDK: %s\n' "$sdk"
+          test "${sdk#iphoneos}" != "$sdk"
+          sdk=${sdk#iphoneos}
+          test "${sdk%%.*}" -ge 27
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${plist}")" = "${BUNDLE_ID}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${plist}")" = "${VERSION}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${plist}")" = "${BUILD_NUMBER}"
@@ -174,12 +188,6 @@ jobs:
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${plist}")
           test -x "${app}/${executable}"
           xcrun lipo "${app}/${executable}" -verify_arch arm64
-          for forbidden_domain in github.com/sponsors buymeacoffee.com ko-fi.com liberapay.com; do
-            if find "${app}" -type f ! -path '*/_CodeSignature/*' ! -name embedded.mobileprovision -exec strings {} + | grep -Fq "${forbidden_domain}"; then
-              printf '%s\n' "Store app must not contain ${forbidden_domain}." >&2
-              exit 1
-            fi
-          done
           profile="${app}/embedded.mobileprovision"
           test -f "${profile}"
           security cms -D -i "${profile}" > "${stage}/embedded-profile.plist"
@@ -190,6 +198,11 @@ jobs:
           signed_identifier=$(/usr/libexec/PlistBuddy -c 'Print :application-identifier' "${stage}/entitlements.plist")
           test "${signed_identifier}" = "${TEAM_ID}.${BUNDLE_ID}"
           test -n "${PROFILE_PATH}"
+
+      - name: Check Apple Store bundle policy
+        uses: $/.github/actions/check-apple-store
+        with:
+          package: dist/app-store/${{ inputs.app_name }}.ipa
 
       - name: "📦 Upload Store Package"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

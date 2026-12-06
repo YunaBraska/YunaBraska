@@ -13,7 +13,7 @@ flowchart LR
   P --> U[Shared App Store Connect upload]
 ```
 
-The package workflow validates one signed arm64 IPA. It requires the registered bundle identifier, the stable marketing version, the GitHub run build number, an embedded Store profile and exactly the iPhone and iPad device families. The shared upload workflow inspects the exact signed IPA for known external payment links, in-app purchase APIs or configuration, and Sparkle before it uploads the build. This also applies to TestFlight. Product tests still own runtime verification. The workflow does not submit builds for App Review.
+The package workflow validates one signed arm64 IPA. It requires the registered bundle identifier, the stable marketing version, the GitHub run build number, an embedded Store profile and exactly the iPhone and iPad device families. The shared package and upload checks inspect the exact IPA for known payment and updater markers. They also require a non-empty camera purpose string when the app or its embedded code imports known iOS video capture APIs. Remove unused APIs where practical. The product owns truthful text and runtime permission tests. This is a targeted preflight, not a substitute for Apple validation or App Review.
 
 ## Product contract
 
@@ -30,6 +30,8 @@ dist/app-store/<App>.ipa
 ```
 
 Product code owns its toolchain, app resources, runtime tests and platform-specific entitlements. The reusable workflow owns certificate import, profile matching, final IPA validation, artifact retention and upload compatibility. Product adapters must compile donation links out when `APP_STORE_BUILD=1`. The shared validation rejects IPAs containing donation links to GitHub Sponsors, Buy Me a Coffee, Ko-fi, or Liberapay. Direct distributions may retain them.
+
+The device build runs on GitHub's standard `xcode-27` runner and checks that the IPA was built with the iOS 27 SDK or later, ahead of [Apple's April 2027 requirement](https://developer.apple.com/app-store/submitting/). The SDK floor does not raise an app's deployment target.
 
 ## Secrets
 

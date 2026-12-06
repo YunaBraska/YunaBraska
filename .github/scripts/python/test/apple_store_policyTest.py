@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[4]
 CHECK = ROOT / ".github/actions/check-apple-store/app-policy.py"
+CAMERA_BINARY = b"\xcf\xfa\xed\xfe_OBJC_CLASS_$_AVCaptureVideoDataOutput"
 
 
 class AppleStorePolicyTest(unittest.TestCase):
@@ -82,6 +83,39 @@ class AppleStorePolicyTest(unittest.TestCase):
         result = self.check(package)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("in-app purchase", result.stderr)
+
+    def test_requires_camera_purpose_for_a_transitive_ipa_reference(self):
+        package = self.directory / "Fixture.ipa"
+        for purpose in (None, "   ", "Scan a QR code when you select Scan."):
+            with self.subTest(purpose=purpose):
+                with ZipFile(package, "w") as archive:
+                    info = {} if purpose is None else {"NSCameraUsageDescription": purpose}
+                    archive.writestr("Payload/Fixture.app/Info.plist", plistlib.dumps(info))
+                    archive.writestr("Payload/Fixture.app/Frameworks/Media.framework/Media", CAMERA_BINARY)
+                result = self.check(package)
+                self.assertEqual(result.returncode, 1 if not (purpose or "").strip() else 0, result.stderr)
+                if result.returncode:
+                    self.assertIn("NSCameraUsageDescription", result.stderr)
+                    self.assertIn("Frameworks/Media.framework/Media", result.stderr)
+
+    def test_camera_extension_cannot_borrow_the_hosts_purpose(self):
+        package = self.directory / "Fixture.ipa"
+        with ZipFile(package, "w") as archive:
+            archive.writestr("Payload/Fixture.app/Info.plist",
+                             plistlib.dumps({"NSCameraUsageDescription": "Scan a QR code."}))
+            archive.writestr("Payload/Fixture.app/PlugIns/Widget.appex/Info.plist", plistlib.dumps({}))
+            archive.writestr("Payload/Fixture.app/PlugIns/Widget.appex/Widget", CAMERA_BINARY)
+        result = self.check(package)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("PlugIns/Widget.appex", result.stderr)
+
+    def test_does_not_require_camera_purpose_for_audio_only_or_resource_strings(self):
+        package = self.directory / "Fixture.ipa"
+        with ZipFile(package, "w") as archive:
+            archive.writestr("Payload/Fixture.app/Info.plist", plistlib.dumps({}))
+            archive.writestr("Payload/Fixture.app/Fixture", b"\xcf\xfa\xed\xfe_OBJC_CLASS_$_AVCaptureDevice")
+            archive.writestr("Payload/Fixture.app/NotABinary.txt", b"AVCaptureVideoDataOutput")
+        self.assertEqual(self.check(package).returncode, 0)
 
     @unittest.skipUnless(sys.platform == "darwin", "Apple productbuild and pkgutil are required")
     def test_checks_the_mac_installer_payload(self):

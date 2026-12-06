@@ -1,8 +1,9 @@
-"""Reject known off-store payments, in-app purchases and updater markers in Store app bundles."""
+"""Check known Store policy violations in the packaged app."""
 
 import argparse
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -22,12 +23,16 @@ ENCODED_MARKERS = {
                   for marker in markers for encoding in ("ascii", "utf-16-le", "utf-16-be"))
     for reason, markers in MARKERS.items()
 }
-OVERLAP = max(len(marker) for markers in ENCODED_MARKERS.values() for marker in markers) - 1
+# These iOS imports distinguish video capture from AVFoundation's audio APIs.
+CAMERA_PURPOSE = "NSCameraUsageDescription"
+CAMERA_IMPORTS = (b"_objc_class_$_avcapturevideodataoutput", b"_objc_class_$_avcapturephotooutput")
+MACHO_MAGIC = {bytes.fromhex(value) for value in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf")}
+OVERLAP = max(len(marker) for markers in (*ENCODED_MARKERS.values(), CAMERA_IMPORTS) for marker in markers) - 1
 SIGNING_FILES = {"embedded.mobileprovision", "embedded.provisionprofile"}
 SIGNING_DIRECTORIES = {"_CodeSignature", "_MASReceipt"}
 
 
-def check_app(app):
+def check_app(app, ios=False):
     metadata = (app / "Contents" / "Info.plist", app / "Info.plist")
     if app.is_symlink() or not any(path.is_file() and not path.parent.is_symlink()
                                   and not path.is_symlink() for path in metadata):
@@ -50,10 +55,20 @@ def check_app(app):
                 tail = b""
                 with path.open("rb") as content:
                     while pending and (chunk := content.read(1024 * 1024)):
+                        if not tail and ios and chunk[:4] in MACHO_MAGIC:
+                            pending[CAMERA_PURPOSE] = CAMERA_IMPORTS
                         data = tail + chunk.lower()
                         for reason in tuple(pending):
                             if any(marker in data for marker in pending[reason]):
-                                yield relative, reason
+                                if reason == CAMERA_PURPOSE:
+                                    bundle = next(parent for parent in path.parents if parent.suffix in {".app", ".appex"})
+                                    info = bundle / "Info.plist"
+                                    plist = plistlib.loads(info.read_bytes()) if info.is_file() else {}
+                                    purpose = plist.get(CAMERA_PURPOSE) if isinstance(plist, dict) else None
+                                    if not isinstance(purpose, str) or not purpose.strip():
+                                        yield relative, f"camera import needs a non-empty {CAMERA_PURPOSE} ({info.relative_to(app)})"
+                                else:
+                                    yield relative, reason
                                 del pending[reason]
                         tail = data[-OVERLAP:]
 
@@ -80,7 +95,7 @@ def main():
                 raise ValueError(f"Unsupported Store artifact extension: {artifact.suffix}")
             if len(apps) != 1:
                 raise ValueError(f"Expected one top-level app, found {len(apps)}")
-            for path, reason in check_app(apps[0]):
+            for path, reason in check_app(apps[0], ios=artifact.suffix == ".ipa"):
                 print(f"Store policy violation: {reason} in {path}", file=sys.stderr)
                 failed = True
     except (OSError, ValueError, BadZipFile, subprocess.CalledProcessError) as error:
