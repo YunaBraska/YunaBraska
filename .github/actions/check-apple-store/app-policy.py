@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,8 @@ MACHO_MAGIC = {bytes.fromhex(value) for value in ("cffaedfe", "cefaedfe", "feedf
 OVERLAP = max(len(marker) for markers in (*ENCODED_MARKERS.values(), CAMERA_IMPORTS) for marker in markers) - 1
 SIGNING_FILES = {"embedded.mobileprovision", "embedded.provisionprofile"}
 SIGNING_DIRECTORIES = {"_CodeSignature", "_MASReceipt"}
+# Target App Store Connect diagnostics, not the complete BCP 47 registry.
+UNSUPPORTED_IOS_LOCALE = re.compile(r"cnr$|^[a-z]{2,8}(?:-[a-z]{4})?-[0-9]{3}(?:-|$)", re.IGNORECASE)
 
 
 def check_app(app, ios=False):
@@ -49,6 +52,21 @@ def check_app(app, ios=False):
         for name in children + sorted(set(names) - SIGNING_FILES):
             path = Path(directory) / name
             relative = path.relative_to(app)
+            if ios and path.suffix == ".lproj" and path.is_dir():
+                if UNSUPPORTED_IOS_LOCALE.match(path.stem):
+                    yield relative, "unsupported iOS localization directory"
+                if any(part.endswith(".lproj") for part in relative.parts[:-1]):
+                    yield relative, "nested iOS localization directory"
+            if ios and name == "Info.plist" and path.parent.suffix in {".app", ".appex"}:
+                plist = plistlib.loads(path.read_bytes())
+                if not isinstance(plist, dict):
+                    raise ValueError(f"Expected bundle metadata dictionary: {relative}")
+                locales = plist.get("CFBundleLocalizations", [])
+                if not isinstance(locales, list) or not all(isinstance(locale, str) for locale in locales):
+                    raise ValueError(f"Expected CFBundleLocalizations array of strings: {relative}")
+                for locale in locales:
+                    if UNSUPPORTED_IOS_LOCALE.match(locale):
+                        yield relative, f"unsupported CFBundleLocalizations: {locale}"
             if name.lower() == "sparkle.framework":
                 yield relative, "direct updater"
             elif path.suffix.lower() == ".storekit":

@@ -1,5 +1,5 @@
 name: Check Apple Store bundle policy
-description: Check known payment, direct updater and iOS camera disclosure issues in the exact Store package.
+description: Check known payment, updater, iOS privacy and localization issues in the exact Store package.
 inputs:
   package:
     description: Path to the .pkg, .ipa, or built .app to check.

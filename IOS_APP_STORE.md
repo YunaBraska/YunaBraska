@@ -33,6 +33,8 @@ Product code owns its toolchain, app resources, runtime tests and platform-speci
 
 The device build runs on GitHub's standard `xcode-27` runner and checks that the IPA was built with the iOS 27 SDK or later, ahead of [Apple's April 2027 requirement](https://developer.apple.com/app-store/submitting/). The SDK floor does not raise an app's deployment target.
 
+The shared policy check also rejects nested `.lproj` directories, UN M.49 region codes, and the known App Store Connect rejection of `cnr` in native iOS localization declarations. Use [Apple's bundle language IDs](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPInternational/LanguageandLocaleIDs/LanguageandLocaleIDs.html) for native resources. App-managed translations do not need to be removed or relabeled when their language is not accepted as a native bundle localization.
+
 ## Secrets
 
 Each repository uses its own Base64 values. A provisioning profile is tied to one bundle ID and must never be shared across products.

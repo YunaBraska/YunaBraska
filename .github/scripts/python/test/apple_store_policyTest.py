@@ -116,6 +116,30 @@ class AppleStorePolicyTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("NSCameraUsageDescription", result.stderr)
 
+    def test_rejects_known_unsupported_ios_localization_metadata(self):
+        package = self.directory / "Fixture.ipa"
+        with ZipFile(package, "w") as archive:
+            archive.writestr("Payload/Fixture.app/Info.plist",
+                             plistlib.dumps({"CFBundleLocalizations": ["cnr"]}))
+            archive.writestr("Payload/Fixture.app/es-419.lproj/InfoPlist.strings", b"")
+            archive.writestr("Payload/Fixture.app/de.lproj/de.lproj/InfoPlist.strings", b"")
+        result = self.check(package)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("CFBundleLocalizations: cnr", result.stderr)
+        self.assertIn("es-419.lproj", result.stderr)
+        self.assertIn("de.lproj/de.lproj", result.stderr)
+
+    def test_accepts_flat_native_localizations_and_app_managed_languages(self):
+        package = self.directory / "Fixture.ipa"
+        with ZipFile(package, "w") as archive:
+            archive.writestr("Payload/Fixture.app/Info.plist",
+                             plistlib.dumps({"CFBundleLocalizations": ["en", "zh-Hans", "es-MX", "haw"]}))
+            for locale in ("en", "zh-Hans", "es-MX", "haw", "Base"):
+                archive.writestr(f"Payload/Fixture.app/{locale}.lproj/InfoPlist.strings", b"")
+            archive.writestr("Payload/Fixture.app/catalogs/Montenegrin.qm", b"")
+        result = self.check(package)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_does_not_require_camera_purpose_for_audio_only_or_resource_strings(self):
         package = self.directory / "Fixture.ipa"
         with ZipFile(package, "w") as archive:
