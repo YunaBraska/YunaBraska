@@ -109,6 +109,13 @@ class AppleStorePolicyTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("PlugIns/Widget.appex", result.stderr)
 
+    def test_detects_an_unpacked_iphoneos_app(self):
+        self.write("Info.plist", plistlib.dumps({"DTPlatformName": "iphoneos"}))
+        self.write("Fixture", CAMERA_BINARY)
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSCameraUsageDescription", result.stderr)
+
     def test_does_not_require_camera_purpose_for_audio_only_or_resource_strings(self):
         package = self.directory / "Fixture.ipa"
         with ZipFile(package, "w") as archive:

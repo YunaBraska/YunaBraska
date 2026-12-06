@@ -37,6 +37,9 @@ def check_app(app, ios=False):
     if app.is_symlink() or not any(path.is_file() and not path.parent.is_symlink()
                                   and not path.is_symlink() for path in metadata):
         raise ValueError(f"Missing app bundle metadata: {app}")
+    if not ios and metadata[1].is_file():
+        info = plistlib.loads(metadata[1].read_bytes())
+        ios = isinstance(info, dict) and info.get("DTPlatformName") == "iphoneos"
 
     def fail(error):
         raise error
