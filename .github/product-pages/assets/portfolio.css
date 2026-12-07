@@ -20,3 +20,6 @@
   .site-header nav, .site-header .product-menu { position: static; }
   .product-menu-panel { left: 0; right: auto; max-width: 100%; }
 }
+.distribution-icon { display: inline-block; vertical-align: -.12em; flex: none; }
+.distribution-list { display: flex; flex-wrap: wrap; gap: .55rem 1rem; padding: 0; list-style: none; }
+.distribution-list li { display: inline-flex; align-items: center; gap: .4em; }
