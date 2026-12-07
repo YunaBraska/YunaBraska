@@ -73,7 +73,8 @@ package validation.
 The [product catalog](.github/product-pages/_data/product_catalog.yml) supplies
 each site's platform labels and **More apps** menu. Describe what a person can
 do with the product. List operating systems separately from an optional CLI
-label (for example, `CLI host`). A project status such as `Personal project`
+label (for example, `CLI host`). Both appear as icons with accessible names and
+hover text. A project status such as `Personal project`
 is visible text, not a disabled link. The menu sorts by name and omits the
 current product. Pages stages the data, templates and assets from its pinned
 workflow revision. Update the product sites’ pins together when these change.
