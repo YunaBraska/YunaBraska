@@ -1,0 +1,30 @@
+- name: Aven
+  url: https://yunabraska.github.io/Aven/
+  summary: Ask a question out loud and hear the answer without switching apps.
+  platforms: [macOS]
+  status: Personal project
+- name: IssueLight
+  url: https://yunabraska.github.io/issuelight/
+  summary: See which servers and services need attention in your Mac menu bar.
+  platforms: [macOS]
+- name: PearchHA
+  url: https://yunabraska.github.io/pearch_ha/
+  summary: Check your Home Assistant sensors and control devices from your Mac menu bar.
+  platforms: [macOS]
+- name: PodLord
+  url: https://yunabraska.github.io/podlord/
+  summary: Find a failing Kubernetes pod and follow it to its logs.
+  platforms: [macOS, Windows, Linux]
+- name: Sentrio
+  url: https://yunabraska.github.io/Sentrio/
+  summary: Set separate priorities for your Mac’s microphones and speakers.
+  platforms: [macOS]
+- name: SquadSpeak
+  url: https://yunabraska.github.io/SquadSpeak/
+  summary: Host your own voice chat or join friends on TeamSpeak or Mumble.
+  platforms: [macOS, Windows, Linux]
+  cli: CLI host
+- name: Viamiora
+  url: https://yunabraska.github.io/Viamiora/
+  summary: Schedule and join Mividas meetings alongside calls from Apple Calendar.
+  platforms: [macOS]

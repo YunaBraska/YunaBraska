@@ -53,10 +53,11 @@ jobs:
         run: |
           set -eu
           shared=.shared-product-pages/.github/product-pages
-          test ! -e "$PAGE_SOURCE/_data/product_catalog.yml"
-          test ! -e "$PAGE_SOURCE/_includes/portfolio-menu.html"
-          install -D -m 644 "$shared/product_catalog.yml" "$PAGE_SOURCE/_data/product_catalog.yml"
-          install -D -m 644 "$shared/portfolio-menu.html" "$PAGE_SOURCE/_includes/portfolio-menu.html"
+          for file in "$shared"/_data/* "$shared"/_includes/* "$shared"/assets/*; do
+            target="$PAGE_SOURCE/${file#"$shared"/}"
+            test ! -e "$target"
+            install -D -m 644 "$file" "$target"
+          done
 
       - name: "📖 Configure Pages"
         id: pages
