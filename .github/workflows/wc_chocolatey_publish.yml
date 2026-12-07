@@ -36,7 +36,7 @@ on:
         required: true
         type: string
       license_expression:
-        description: SPDX license expression for the package metadata.
+        description: SPDX license identifier for the package license URL.
         required: true
         type: string
     secrets:
@@ -66,6 +66,7 @@ jobs:
           CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
           DISPLAY_NAME: ${{ inputs.display_name }}
           EXECUTABLE_PATH: ${{ inputs.executable_path }}
+          GH_TOKEN: ${{ github.token }}
           LICENSE_EXPRESSION: ${{ inputs.license_expression }}
           PACKAGE_ID: ${{ inputs.package_id }}
           PACKAGE_VERSION: ${{ inputs.version }}
@@ -88,6 +89,10 @@ jobs:
           $projectUrl = [Uri]$env:PROJECT_URL
           if (!$projectUrl.IsAbsoluteUri -or $projectUrl.Scheme -ne 'https') { throw 'project_url must be an absolute HTTPS URL.' }
 
+          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json name,tagName,isDraft,isPrerelease | ConvertFrom-Json
+          if ($release.isDraft -or $release.isPrerelease -or $release.name -cne $release.tagName -or ($release.tagName -creplace '^v', '') -cne $env:PACKAGE_VERSION) {
+            throw 'Chocolatey requires a published stable GitHub release matching the package version.'
+          }
           $releaseUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
           $work = Join-Path $env:RUNNER_TEMP "chocolatey-$env:PACKAGE_ID"
           $packageRoot = Join-Path $work 'package'
@@ -115,7 +120,7 @@ jobs:
               <title>$displayNameXml</title>
               <authors>$publisherXml</authors>
               <owners>$publisherXml</owners>
-              <license type="expression">$($env:LICENSE_EXPRESSION)</license>
+              <licenseUrl>https://spdx.org/licenses/$($env:LICENSE_EXPRESSION).html</licenseUrl>
               <projectUrl>$projectUrlXml</projectUrl>
               <requireLicenseAcceptance>false</requireLicenseAcceptance>
               <description>$displayNameXml for Windows.</description>
