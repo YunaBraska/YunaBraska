@@ -75,6 +75,7 @@ jobs:
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
 
           if ($env:PACKAGE_ID -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*$') { throw 'package_id must be a Chocolatey-safe identifier.' }
           if ($env:PACKAGE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$') { throw 'version must be SemVer-compatible.' }
@@ -157,8 +158,9 @@ jobs:
           } finally {
             Pop-Location
           }
-          $package = Get-ChildItem -LiteralPath $output -Filter "$env:PACKAGE_ID.$env:PACKAGE_VERSION.nupkg" -File
-          if ($package.Count -ne 1) { throw 'Chocolatey package creation did not produce exactly one archive.' }
+          $packages = @(Get-ChildItem -LiteralPath $output -Filter "$env:PACKAGE_ID.$env:PACKAGE_VERSION.nupkg" -File)
+          if ($packages.Count -ne 1) { throw 'Chocolatey package creation did not produce exactly one archive.' }
+          $package = $packages[0]
 
           choco install $env:PACKAGE_ID --source $output --yes --no-progress --limit-output
           $installedExecutable = Join-Path (Join-Path (Join-Path $env:ChocolateyInstall "lib/$env:PACKAGE_ID") 'tools') $env:EXECUTABLE_PATH
