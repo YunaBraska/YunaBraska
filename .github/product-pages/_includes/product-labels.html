@@ -1,0 +1,11 @@
+{% assign item = include.product %}
+{% unless item %}{% assign item = site.data.product_catalog | where: "name", site.product | first %}{% endunless %}
+<span class="product-labels">
+  {% if item.status %}<span class="product-status">{{ item.status | escape }}</span>{% endif %}
+  {% for platform in item.platforms %}
+    <span><svg aria-hidden="true" focusable="false"><use href="{{ '/assets/product-icons.svg' | relative_url }}#{{ platform | slugify }}"></use></svg>{{ platform | escape }}</span>
+  {% endfor %}
+  {% if item.cli %}
+    <span><svg aria-hidden="true" focusable="false"><use href="{{ '/assets/product-icons.svg' | relative_url }}#cli"></use></svg>{{ item.cli | escape }}</span>
+  {% endif %}
+</span>

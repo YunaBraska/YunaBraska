@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <symbol id="apple-store" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 16 6-9m-4 0 6 9m-9-3h10"/></symbol>
+  <symbol id="chocolatey" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M12 3v18M6 9h12M6 15h12"/></symbol>
+  <symbol id="fdroid" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5zM8 6 6 3m10 3 2-3M4 13v5m16-5v5M9 16v4m6-4v4M9 11h.01m5.99 0h.01"/></symbol>
+  <symbol id="flathub" viewBox="0 0 24 24"><path d="M4 9h16l1 11H3l1-11Zm4 0V7a4 4 0 0 1 8 0v2m-7 4h6m-6 3h4"/></symbol>
+  <symbol id="github" viewBox="0 0 24 24"><path d="M8 20v-3a4 4 0 0 1-4-3c-.6-1-1-1.5-2-2m14 8v-3c0-1 .4-2 1-2.5 2-.4 3-2.3 3-4.5a5 5 0 0 0-1-3c.3-1 .2-2.4-.2-3-1.5 0-2.5.6-3.3 1a11 11 0 0 0-7 0c-.8-.4-1.8-1-3.3-1-.4.6-.5 2-.2 3a5 5 0 0 0-1 3c0 2.2 1 4.1 3 4.5.6.5 1 1.5 1 2.5"/></symbol>
+  <symbol id="google-play" viewBox="0 0 24 24"><path d="M4 3v18l16-9L4 3Zm0 0 10 12M4 21l10-12"/></symbol>
+  <symbol id="homebrew" viewBox="0 0 24 24"><path d="M5 8v12h11V8M5 8a3 3 0 0 1 3-4 3 3 0 0 1 5 0 3 3 0 0 1 3 4H5Zm11 2h3v7h-3M9 11v6m3-6v6"/></symbol>
+  <symbol id="microsoft-store" viewBox="0 0 24 24"><path d="M4 8h16l1 13H3L4 8Zm4 0V7a4 4 0 0 1 8 0v1m-4 3v7m-3.5-3.5h7"/><rect x="8.5" y="11" width="7" height="7" rx=".8"/></symbol>
+  <symbol id="opendmg" viewBox="0 0 24 24"><path d="M7 3h10l4 14H3L7 3Zm-4 14v4h18v-4m-5 2h1m-5-7V6m-3 3 3 3 3-3"/></symbol>
+  <symbol id="setapp" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M7 14c1-3 2.5-6 5-6s4 1 5 2m0 0v3m0-3h-3M7 16h10"/></symbol>
+  <symbol id="winget" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+</svg>

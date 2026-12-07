@@ -1,0 +1,11 @@
+{% if page.planned_channels and page.planned_channels.size > 0 %}
+<section class="{{ include.class | default: 'install-step' }}" aria-labelledby="planned-distribution">
+  <h2 id="planned-distribution">Planned distribution</h2>
+  <p>These channels are not available yet. We plan to publish here where supported. Third-party stores decide which apps they accept and when they go live.</p>
+  <ul class="distribution-list">
+    {% for channel in page.planned_channels %}
+      <li>{% include distribution-icon.html channel=channel %}<span>{{ site.data.distribution_channels[channel] | default: channel | escape }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

@@ -1,0 +1,25 @@
+.product-row, .product-labels { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .65rem; }
+.product-row { justify-content: space-between; }
+.product-labels { margin-inline-start: auto; justify-content: flex-end; color: var(--muted, #48576a); font-size: .78rem; font-weight: 500; }
+.product-labels > span { display: inline-flex; align-items: center; gap: .2em; white-space: nowrap; }
+.product-labels svg { width: 1.15em; height: 1.15em; }
+.product-status { border: 1px dashed currentColor; padding-inline: .4em; border-radius: .25em; }
+.product-menu { position: relative; }
+.product-menu summary { cursor: pointer; font-size: .92rem; font-weight: 650; }
+.product-menu-panel { position: absolute; right: 0; z-index: 3; width: min(25rem, calc(100vw - 2rem)); max-height: 65vh; overflow-y: auto; margin-top: .5rem; padding: .5rem; border: 1px solid var(--line, #cbd4df); color: var(--ink, #172033); background: var(--surface, #fff); box-shadow: 0 .75rem 2rem #0002; }
+.product-menu-panel a { display: block; padding: .65rem .75rem; color: inherit; text-decoration: none; }
+.product-menu-panel a:hover, .product-menu-panel a:focus-visible { background: var(--surface-high, var(--accent-soft, #edf2f7)); }
+.product-menu-panel a:focus-visible, .product-menu summary:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.product-menu-panel .product-project { border-inline-start: 2px dashed var(--muted, #64748b); }
+.product-summary { display: block; margin-top: .2rem; color: var(--muted, #48576a); font-size: .86rem; font-weight: 400; }
+.theme-dark .product-menu-panel { color: #eee8d8; background: #171a15; border-color: #50544c; }
+.theme-dark .product-labels, .theme-dark .product-summary { color: #c4c1b6; }
+@media (max-width: 52rem) {
+  .site-header .header-content { position: relative; }
+  .header-content > .product-row { align-self: stretch; }
+  .site-header nav, .site-header .product-menu { position: static; }
+  .product-menu-panel { left: 0; right: auto; max-width: 100%; }
+}
+.distribution-icon { display: inline-block; vertical-align: -.12em; flex: none; }
+.distribution-list { display: flex; flex-wrap: wrap; gap: .55rem 1rem; padding: 0; list-style: none; }
+.distribution-list li { display: inline-flex; align-items: center; gap: .4em; }
