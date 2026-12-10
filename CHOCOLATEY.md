@@ -31,6 +31,12 @@ The Community Repository moderates new packages. A successful push means the
 package was submitted. Add a Chocolatey install link to the product page only
 after the package is publicly searchable.
 
+Chocolatey uses the public GitHub repository description. Write a description
+that explains the app in at least 30 characters. The publisher also links the
+source repository, pinned caller workflow and release notes. If moderation
+rejects package metadata, correct it and resubmit the same unapproved version
+against the same stable Windows ZIP. Never replace an approved version.
+
 ## Product call
 
 The public publisher defaults to `NanoNative`. Set `publisher` only if the

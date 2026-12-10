@@ -89,11 +89,17 @@ jobs:
           $projectUrl = [Uri]$env:PROJECT_URL
           if (!$projectUrl.IsAbsoluteUri -or $projectUrl.Scheme -ne 'https') { throw 'project_url must be an absolute HTTPS URL.' }
 
-          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json name,tagName,isDraft,isPrerelease | ConvertFrom-Json
+          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json name,tagName,isDraft,isPrerelease,url | ConvertFrom-Json
           if ($release.isDraft -or $release.isPrerelease -or $release.name -cne $release.tagName -or ($release.tagName -creplace '^v', '') -cne $env:PACKAGE_VERSION) {
             throw 'Chocolatey requires a published stable GitHub release matching the package version.'
           }
-          $releaseUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
+          $repo = gh repo view $env:GITHUB_REPOSITORY --json description,url | ConvertFrom-Json
+          $description = ([string]$repo.description).Trim()
+          if ($description.Length -lt 30 -or $description.Length -gt 4000) {
+            throw 'Write a GitHub repository description of 30 to 4000 characters before publishing to Chocolatey (CPMR0032, CPMR0026).'
+          }
+          $workflowPath = ($env:GITHUB_WORKFLOW_REF -split '@', 2)[0].Substring($env:GITHUB_REPOSITORY.Length + 1)
+          $releaseUrl = "$($repo.url)/releases/download/$env:RELEASE_TAG"
           $work = Join-Path $env:RUNNER_TEMP "chocolatey-$env:PACKAGE_ID"
           $packageRoot = Join-Path $work 'package'
           $tools = Join-Path $packageRoot 'tools'
@@ -111,6 +117,10 @@ jobs:
           $displayNameXml = [System.Security.SecurityElement]::Escape($env:DISPLAY_NAME)
           $publisherXml = [System.Security.SecurityElement]::Escape($env:PUBLISHER)
           $projectUrlXml = [System.Security.SecurityElement]::Escape($projectUrl.AbsoluteUri)
+          $descriptionXml = [System.Security.SecurityElement]::Escape($description)
+          $releaseNotesXml = [System.Security.SecurityElement]::Escape($release.url)
+          $projectSourceXml = [System.Security.SecurityElement]::Escape($repo.url)
+          $packageSourceXml = [System.Security.SecurityElement]::Escape("$($repo.url)/blob/$env:GITHUB_SHA/$workflowPath")
           $nuspec = @"
           <?xml version="1.0"?>
           <package>
@@ -122,8 +132,11 @@ jobs:
               <owners>$publisherXml</owners>
               <licenseUrl>https://spdx.org/licenses/$($env:LICENSE_EXPRESSION).html</licenseUrl>
               <projectUrl>$projectUrlXml</projectUrl>
+              <projectSourceUrl>$projectSourceXml</projectSourceUrl>
+              <packageSourceUrl>$packageSourceXml</packageSourceUrl>
+              <releaseNotes>$releaseNotesXml</releaseNotes>
               <requireLicenseAcceptance>false</requireLicenseAcceptance>
-              <description>$displayNameXml for Windows.</description>
+              <description>$descriptionXml</description>
               <summary>$displayNameXml Windows application.</summary>
               <tags>desktop application</tags>
             </metadata>
