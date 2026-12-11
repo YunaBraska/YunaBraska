@@ -1,0 +1,178 @@
+name: Windows Store package
+
+on:
+  workflow_call:
+    inputs:
+      version: {type: string, required: true}
+      source_artifact: {type: string, required: true}
+      archive: {type: string, required: true}
+      executable: {type: string, required: true}
+      icon: {type: string, required: true}
+      identity: {type: string, required: true}
+      publisher: {type: string, required: true}
+      publisher_name: {type: string, required: true}
+      display_name: {type: string, required: true}
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package and start installed MSIX
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.source_artifact }}
+          path: ${{ runner.temp }}/msix-input
+      - name: Pack, install and activate the x64 Store candidate
+        shell: pwsh
+        env:
+          MSIX_VERSION: ${{ inputs.version }}
+          MSIX_ARCHIVE: ${{ inputs.archive }}
+          MSIX_EXECUTABLE: ${{ inputs.executable }}
+          MSIX_ICON: ${{ inputs.icon }}
+          MSIX_IDENTITY: ${{ inputs.identity }}
+          MSIX_PUBLISHER: ${{ inputs.publisher }}
+          MSIX_PUBLISHER_NAME: ${{ inputs.publisher_name }}
+          MSIX_DISPLAY_NAME: ${{ inputs.display_name }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          if ($env:MSIX_VERSION -cnotmatch '^20[0-9]{2}\.[1-9][0-9]?\.[1-9][0-9]?$') { throw 'Expected a date SemVer: YYYY.M.D.' }
+          $null = [datetime]::ParseExact($env:MSIX_VERSION, 'yyyy.M.d', [CultureInfo]::InvariantCulture)
+          if ($env:MSIX_IDENTITY -cnotmatch '^[A-Za-z0-9.-]{3,50}$') { throw 'Invalid Partner Center package identity.' }
+          if ($env:MSIX_PUBLISHER -cnotmatch '^CN=[A-Fa-f0-9-]{36}$') { throw 'Expected the Partner Center publisher certificate subject.' }
+          if ($env:MSIX_ARCHIVE -cnotmatch '^[A-Za-z0-9._-]+\.zip$') { throw 'Expected a single ZIP artifact file name.' }
+          foreach ($relative in $env:MSIX_EXECUTABLE, $env:MSIX_ICON) {
+            if ($relative -cnotmatch '^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/-]+\.(exe|png)$') { throw 'Invalid repository or package-relative file name.' }
+          }
+          $work = Join-Path $env:RUNNER_TEMP 'msix'
+          $stage = Join-Path $work 'stage'
+          $output = Join-Path $work 'output'
+          $null = New-Item -ItemType Directory -Path $stage, $output
+          $source = Join-Path "$env:RUNNER_TEMP/msix-input" $env:MSIX_ARCHIVE
+          [IO.Compression.ZipFile]::ExtractToDirectory($source, $stage)
+          $exe = Join-Path $stage $env:MSIX_EXECUTABLE
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'The packaged entry point is missing.' }
+          $runtime = Split-Path -Parent $exe
+          foreach ($file in 'Qt6Core.dll', 'platforms/qwindows.dll', 'msvcp140.dll', 'vcruntime140.dll') {
+            if (!(Test-Path -LiteralPath (Join-Path $runtime $file) -PathType Leaf)) { throw "Required app-local runtime is missing: $file" }
+          }
+          if (@(Get-ChildItem -LiteralPath $stage -Recurse -File -Filter 'vc_redist*.exe').Count) { throw 'Do not include a separate installer in an MSIX.' }
+
+          $assets = New-Item -ItemType Directory -Path (Join-Path $stage 'StoreAssets')
+          Add-Type -AssemblyName System.Drawing
+          $icon = [Drawing.Image]::FromFile((Resolve-Path -LiteralPath $env:MSIX_ICON).Path)
+          try {
+            if ($icon.Width -ne $icon.Height -or $icon.Width -lt 150) { throw 'Expected a square source icon of at least 150 pixels.' }
+            foreach ($size in 44, 50, 150) {
+              $bitmap = [Drawing.Bitmap]::new($icon, $size, $size)
+              try { $bitmap.Save((Join-Path $assets.FullName "Logo$size.png"), [Drawing.Imaging.ImageFormat]::Png) }
+              finally { $bitmap.Dispose() }
+            }
+          } finally { $icon.Dispose() }
+
+          $title = [Security.SecurityElement]::Escape($env:MSIX_DISPLAY_NAME)
+          $publisherName = [Security.SecurityElement]::Escape($env:MSIX_PUBLISHER_NAME)
+          $entry = $env:MSIX_EXECUTABLE.Replace('/', '\')
+          $version = "$env:MSIX_VERSION.0"
+          # Microsoft owns the fourth version component after Store upload.
+          @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+                   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+                   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+                   IgnorableNamespaces="uap rescap">
+            <Identity Name="$env:MSIX_IDENTITY" Publisher="$env:MSIX_PUBLISHER" Version="$version" ProcessorArchitecture="x64" />
+            <Properties><DisplayName>$title</DisplayName><PublisherDisplayName>$publisherName</PublisherDisplayName><Logo>StoreAssets\Logo50.png</Logo></Properties>
+            <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.18362.0" MaxVersionTested="10.0.20348.0" /></Dependencies>
+            <Resources><Resource Language="en-us" /></Resources>
+            <Applications>
+              <Application Id="App" Executable="$entry" EntryPoint="Windows.FullTrustApplication">
+                <uap:VisualElements DisplayName="$title" Description="$title" BackgroundColor="transparent"
+                  Square150x150Logo="StoreAssets\Logo150.png" Square44x44Logo="StoreAssets\Logo44.png" />
+              </Application>
+            </Applications>
+            <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+          </Package>
+          "@ | Set-Content -LiteralPath (Join-Path $stage 'AppxManifest.xml') -Encoding utf8NoBOM
+
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $makeAppx = Get-ChildItem "$kits/*/x64/makeappx.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (!$makeAppx) { throw 'The runner Windows SDK is missing MakeAppx.' }
+          $signTool = Join-Path $makeAppx.DirectoryName 'signtool.exe'
+          $package = Join-Path $output "$env:MSIX_IDENTITY-$version-x64.msix"
+          & $makeAppx.FullName pack /d $stage /p $package /h SHA256
+
+          # The upload stays unsigned. Only its identical payload copy is signed
+          # and trusted, using an ephemeral key on this disposable hosted runner.
+          $testPackage = Join-Path $work 'install-test.msix'
+          Copy-Item -LiteralPath $package -Destination $testPackage
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:MSIX_PUBLISHER -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter ([datetime]::Now.AddHours(2))
+          $installed = $null
+          $app = $null
+          try {
+            $certificateFile = Join-Path $work 'install-test.cer'
+            Export-Certificate -Cert $cert -FilePath $certificateFile | Out-Null
+            Import-Certificate -FilePath $certificateFile -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+            & $signTool sign /fd SHA256 /sha1 $cert.Thumbprint $testPackage
+            Add-AppxPackage -Path $testPackage
+            $installed = @(Get-AppxPackage -Name $env:MSIX_IDENTITY | Where-Object { $_.Version -eq $version })
+            if ($installed.Count -ne 1 -or $installed[0].Publisher -ne $env:MSIX_PUBLISHER) { throw 'Installed package identity did not match the candidate.' }
+            $installedExecutable = Join-Path $installed[0].InstallLocation $env:MSIX_EXECUTABLE
+            if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath $installedExecutable).Hash) { throw 'The installed executable differs from the checked payload.' }
+
+            # Activate through Windows with package identity, not from an extracted ZIP.
+            Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          [ComImport, Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          interface IApplicationActivationManager {
+              void ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appId,
+                  [MarshalAs(UnmanagedType.LPWStr)] string arguments, uint options, out uint pid);
+          }
+          public static class StoreActivation {
+              public static int Start(string appId) {
+                  var type = Type.GetTypeFromCLSID(new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C"));
+                  var manager = (IApplicationActivationManager)Activator.CreateInstance(type);
+                  manager.ActivateApplication(appId, null, 0, out uint pid);
+                  return checked((int)pid);
+              }
+          }
+          '@
+            $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+            foreach ($variable in 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QML2_IMPORT_PATH', 'QML_IMPORT_PATH') {
+              Remove-Item -LiteralPath "Env:$variable" -ErrorAction SilentlyContinue
+            }
+            $app = Get-Process -Id ([StoreActivation]::Start("$($installed[0].PackageFamilyName)!App"))
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { throw 'The installed application exited before presenting a window.' }
+              if ($app.MainWindowHandle -ne 0) { break }
+              Start-Sleep -Milliseconds 250
+            } while ($deadline.Elapsed.TotalSeconds -lt 45)
+            if ($app.MainWindowHandle -eq 0) { throw 'The installed application did not present a window in 45 seconds.' }
+            Write-Host "Installed and started $($installed[0].PackageFullName)"
+          } finally {
+            if ($app -and !$app.HasExited) { Stop-Process -InputObject $app -Force -ErrorAction Continue }
+            foreach ($registration in $installed) { Remove-AppxPackage -Package $registration.PackageFullName -ErrorAction Continue }
+            Remove-Item -LiteralPath "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+          }
+      - name: Retain the verified, unsigned Store package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: microsoft-store-msix-${{ inputs.version }}-x64
+          path: ${{ runner.temp }}/msix/output/*.msix
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -39,6 +39,10 @@ on:
       report_paths:
         type: string
         required: true
+      artifact_suffix:
+        description: Distinguish an optional second Windows build in the same run.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -142,14 +146,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-x86_64
+          name: windows-x86_64${{ inputs.artifact_suffix }}
           path: ${{ inputs.report_paths }}
           retention-days: 7
           if-no-files-found: warn
       - name: "📦 Upload Build Artifact"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: release-windows-x86_64
+          name: release-windows-x86_64${{ inputs.artifact_suffix }}
           path: ${{ inputs.package_paths }}
           retention-days: 1
           compression-level: 0
