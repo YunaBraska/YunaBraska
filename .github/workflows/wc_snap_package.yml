@@ -15,6 +15,9 @@ on:
       release_tag:
         type: string
         default: ''
+      ubuntu_version:
+        type: string
+        default: '24.04'
 
 permissions:
   contents: read
@@ -22,16 +25,16 @@ permissions:
 jobs:
   package:
     name: Snap on ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-${{ inputs.ubuntu_version }}${{ matrix.runner_suffix }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-24.04
+            runner_suffix: ''
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner_suffix: -arm
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,6 +70,7 @@ jobs:
         uses: canonical/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1.3.0
         with:
           path: ${{ runner.temp }}/snap-project
+          snapcraft-channel: 9.x/stable
       - name: Verify the installed snap
         env:
           SNAP_FILE: ${{ steps.build.outputs.snap }}
