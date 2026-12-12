@@ -39,8 +39,13 @@ them through the same tested maintenance-PR path instead of using a mutable bran
 reference. A repository without `build-pr.yml` is deliberately left untouched until
 it has the standard PR build. This keeps every workflow update reviewable and
 prevents a central change from bypassing the repository's own checks. An open
-workflow-reference PR advances to the newest tested central revision in place,
-then runs its PR build again.
+workflow-reference PR first incorporates the app's current default branch. If
+only the old pins conflict, the app's current workflow is kept and repinned.
+A conflict involving product changes stays open for manual resolution. Before
+pushing, maintenance checks the actual app inputs and explicit secret names
+against the candidate reusable workflows. An incompatible update stays local. Updates
+use a normal push. The merge gate uses the latest PR-build result for that
+exact head and respects the app's branch rules without an administrator override.
 
 Java releases have one versioning contract. Normal projects use the UTC date and
 NATS uses its declared upstream release. The shared Java workflow defaults to a

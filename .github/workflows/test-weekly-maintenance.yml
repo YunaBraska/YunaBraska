@@ -1,0 +1,23 @@
+name: Weekly maintenance checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/weekly-maintenance.yml
+      - .github/workflows/test-weekly-maintenance.yml
+      - .github/scripts/reconcile-workflow-base.py
+      - .github/scripts/check-workflow-calls.rb
+      - .github/scripts/python/test/workflow_baseTest.py
+
+permissions:
+  contents: read
+
+jobs:
+  reconciliation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/scripts/python/test -p workflow_baseTest.py -v

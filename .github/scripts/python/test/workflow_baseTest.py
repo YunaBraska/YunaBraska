@@ -1,0 +1,122 @@
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[2] / "reconcile-workflow-base.py"
+
+
+class WorkflowBaseTest(unittest.TestCase):
+    def setUp(self):
+        context = tempfile.TemporaryDirectory()
+        self.addCleanup(context.cleanup)
+        self.repo = Path(context.name)
+        self.git("init", "-qb", "main")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.invalid")
+        self.path = self.repo / ".github/workflows/build.yml"
+        self.path.parent.mkdir(parents=True)
+        self.commit("a", "old")
+        self.git("switch", "-qc", "maintenance")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.repo, text=True, stderr=subprocess.PIPE).strip()
+
+    def commit(self, pin, mode):
+        self.path.write_text("    uses: YunaBraska/YunaBraska/.github/workflows/wc_test.yml@" + pin*40 +
+                             "\n    with:\n      mode: " + mode + "\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", mode)
+
+    def reconcile(self):
+        return subprocess.run([sys.executable, SCRIPT, "main"], cwd=self.repo, capture_output=True)
+
+    def test_pins_conflict_keeps_latest_caller_settings_without_rewriting_history(self):
+        self.commit("b", "old")
+        old = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.commit("c", "store")
+        self.git("switch", "-q", "maintenance")
+        self.assertEqual(self.reconcile().returncode, 0)
+        self.assertEqual(self.git("diff", "main"), "")
+        self.git("merge-base", "--is-ancestor", old, "HEAD")
+        tip = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.reconcile().returncode, 0)
+        self.assertEqual(self.git("rev-parse", "HEAD"), tip)
+
+    def test_conflicting_product_changes_are_not_overwritten(self):
+        self.commit("b", "feature")
+        old = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.commit("c", "store")
+        self.git("switch", "-q", "maintenance")
+        self.assertNotEqual(self.reconcile().returncode, 0)
+        self.assertEqual(self.git("rev-parse", "HEAD"), old)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_nonconflicting_product_work_is_preserved(self):
+        self.commit("b", "feature")
+        self.git("switch", "-q", "main")
+        (self.repo / "README.md").write_text("New documentation")
+        self.git("add", ".")
+        self.git("commit", "-qm", "docs")
+        self.git("switch", "-q", "maintenance")
+        self.assertEqual(self.reconcile().returncode, 0)
+        self.assertIn("mode: feature", self.path.read_text())
+        self.assertTrue((self.repo / "README.md").is_file())
+
+
+class WeeklyMergeTest(unittest.TestCase):
+    def test_candidate_workflow_must_accept_the_actual_app_call(self):
+        validator = SCRIPT.with_name("check-workflow-calls.rb")
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "app/.github/workflows"
+            target = Path(tmp) / "central/.github/workflows"
+            app.mkdir(parents=True)
+            target.mkdir(parents=True)
+            (app / "pr.yml").write_text("jobs:\n  windows:\n    uses: YunaBraska/YunaBraska/.github/workflows/windows.yml@" + "a"*40 +
+                                        "\n    with:\n      store_build: true\n")
+            def validate(call):
+                (target / "windows.yml").write_text("on:\n  workflow_call:\n" + call)
+                return subprocess.run(["ruby", validator, str(app), str(target), "a"*40], capture_output=True)
+            self.assertNotEqual(validate("").returncode, 0)
+            accepts_store = "    inputs:\n      store_build: {type: boolean}\n"
+            self.assertEqual(validate(accepts_store).returncode, 0)
+            self.assertNotEqual(validate(accepts_store + "    secrets:\n      SIGNING: {required: true}\n").returncode, 0)
+
+    def test_only_a_green_current_head_can_merge_and_missing_checks_use_normal_dispatch(self):
+        workflow = (SCRIPT.parents[1] / "workflows/weekly-maintenance.yml").read_text()
+        step = textwrap.dedent(workflow.split("        run: |\n", 1)[1])
+        merge = step[step.index("merge_ready_prs()"):step.index('\nsync_shared_workflow_refs "${GITHUB_SHA}"')]
+        fake_gh = """#!/bin/sh
+set -eu
+case "$1 $2" in
+  'pr list') printf '9\\tbot/maintenance-test\\t123abc\\n' ;;
+  'api --silent') ;;
+  'run list') printf '%s\\n' "$BUILD" ;;
+  'pr view') printf '%s\\n' "$READY" ;;
+  'pr merge'|'workflow run') printf '%s\\n' "$*" >> calls ;;
+  *) exit 99 ;;
+esac
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = Path(tmp) / "gh"
+            gh.write_text(fake_gh)
+            gh.chmod(0o755)
+            calls = Path(tmp) / "calls"
+            for build, ready, dry, expected in [
+                ("success", "true", "false", "pr merge 9 --repo org/app --squash --match-head-commit 123abc --delete-branch"),
+                ("missing", "false", "false", "workflow run build-pr.yml --repo org/app --ref bot/maintenance-test"),
+                ("success", "false", "false", ""), ("failure", "true", "false", ""),
+                ("in_progress", "false", "false", ""), ("success", "true", "true", ""),
+            ]:
+                with self.subTest(build=build, ready=ready, dry=dry):
+                    calls.write_text("")
+                    subprocess.run(["sh", "-ec", merge + "\nmerge_ready_prs org/app main"], cwd=tmp,
+                                   env={**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"],
+                                        "BUILD": build, "READY": ready, "dry_run": dry, "failures": "0"},
+                                   capture_output=True, check=True)
+                    self.assertEqual(calls.read_text().strip(), expected)
