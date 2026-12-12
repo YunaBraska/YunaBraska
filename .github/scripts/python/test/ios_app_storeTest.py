@@ -8,6 +8,11 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class IosAppStoreWorkflowTest(unittest.TestCase):
+    def test_completed_snapshots_queue_for_delivery_without_replacing_a_waiting_build(self):
+        workflow = (ROOT / ".github/workflows/wc_apple_testflight.yml").read_text()
+        self.assertIn("\nconcurrency:\n  group: apple-testflight\n  queue: max\n", workflow)
+        self.assertNotIn("cancel-in-progress: true", workflow)
+
     def test_internal_snapshot_uses_utc_date_and_cannot_submit_or_publish(self):
         workflow = (ROOT / ".github/workflows/wc_apple_testflight.yml").read_text()
         command = next(line.strip() for line in workflow.splitlines() if line.strip().startswith("date -u "))

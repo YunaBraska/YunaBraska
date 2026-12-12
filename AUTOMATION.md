@@ -64,7 +64,7 @@ Manual maintenance can set `workflow_refs_only` to update those references
 without merging unrelated maintenance pull requests. Scheduled maintenance always
 runs both phases.
 
-Snapshots and stable releases are deliberately separate: every merge produces a snapshot build, while tags and GitHub releases are reserved for the Monday stable-release pass after maintenance. Java snapshots publish only the reusable `*-SNAPSHOT` coordinate to Maven Central's snapshot endpoint and GitHub Packages. Native snapshots remain one-day Actions artifacts. No snapshot may create a tag, GitHub release, Homebrew update, Sparkle feed, or App Store package.
+App changes merged to main produce snapshot builds. Java snapshots publish only the reusable `*-SNAPSHOT` coordinate to Maven Central's snapshot endpoint and GitHub Packages. Native snapshots remain one-day Actions artifacts. After a successful snapshot, configured Apple apps send a separate signed build to internal TestFlight. This does not submit the app for public review. Tags, GitHub releases, Homebrew updates and Sparkle feeds are reserved for stable releases.
 
 ## Product pages
 
