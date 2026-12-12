@@ -1,0 +1,84 @@
+name: Snap package
+
+on:
+  workflow_call:
+    inputs:
+      snap_name:
+        type: string
+        required: true
+      amd64_asset:
+        type: string
+        required: true
+      arm64_asset:
+        type: string
+        required: true
+      release_tag:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Snap on ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Stage the published Linux payload
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+          ASSET: ${{ matrix.arch == 'amd64' && inputs.amd64_asset || inputs.arm64_asset }}
+        shell: sh
+        run: |
+          set -eu
+          set --
+          if [ -n "$REQUESTED_TAG" ]; then set -- "$REQUESTED_TAG"; fi
+          version=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease \
+            --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName' -- "$@")
+          printf '%s\n' "$version" | grep -Ex '[0-9]{4}\.([1-9]|1[0-2])\.([1-9]|[12][0-9]|3[01])'
+          case "$ASSET" in ''|*[!A-Za-z0-9_.-]*|-*) exit 2 ;; esac
+          asset_dir=$(mktemp -d "$RUNNER_TEMP/snap-assets.XXXXXX")
+          gh release download "$version" --repo "$GITHUB_REPOSITORY" --dir "$asset_dir" \
+            --pattern "$ASSET" --pattern SHA256SUMS
+          (
+            cd "$asset_dir"
+            awk -v asset="$ASSET" '$2 == asset { line=$0; found++ } END { if (found != 1) exit 1; print line }' \
+              SHA256SUMS > asset.sha256
+            sha256sum --strict --check asset.sha256
+          )
+          sh snap/prepare.sh "$version" "$asset_dir/$ASSET" "$RUNNER_TEMP/snap-project"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Build the snap
+        id: build
+        uses: canonical/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1.3.0
+        with:
+          path: ${{ runner.temp }}/snap-project
+      - name: Verify the installed snap
+        env:
+          SNAP_FILE: ${{ steps.build.outputs.snap }}
+          VERSION: ${{ steps.stage.outputs.version }}
+        shell: sh
+        run: |
+          set -eu
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends xvfb xauth x11-utils weston
+          sh snap/test-installed.sh "$SNAP_FILE" "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.snap_name }}-snap-${{ matrix.arch }}
+          path: ${{ steps.build.outputs.snap }}
+          if-no-files-found: error
