@@ -70,6 +70,23 @@ class WorkflowBaseTest(unittest.TestCase):
 
 
 class WeeklyMergeTest(unittest.TestCase):
+    def test_candidate_workflow_must_accept_the_actual_app_call(self):
+        validator = SCRIPT.with_name("check-workflow-calls.rb")
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "app/.github/workflows"
+            target = Path(tmp) / "central/.github/workflows"
+            app.mkdir(parents=True)
+            target.mkdir(parents=True)
+            (app / "pr.yml").write_text("jobs:\n  windows:\n    uses: YunaBraska/YunaBraska/.github/workflows/windows.yml@" + "a"*40 +
+                                        "\n    with:\n      store_build: true\n")
+            def validate(call):
+                (target / "windows.yml").write_text("on:\n  workflow_call:\n" + call)
+                return subprocess.run(["ruby", validator, str(app), str(target), "a"*40], capture_output=True)
+            self.assertNotEqual(validate("").returncode, 0)
+            accepts_store = "    inputs:\n      store_build: {type: boolean}\n"
+            self.assertEqual(validate(accepts_store).returncode, 0)
+            self.assertNotEqual(validate(accepts_store + "    secrets:\n      SIGNING: {required: true}\n").returncode, 0)
+
     def test_only_a_green_current_head_can_merge_and_missing_checks_use_normal_dispatch(self):
         workflow = (SCRIPT.parents[1] / "workflows/weekly-maintenance.yml").read_text()
         step = textwrap.dedent(workflow.split("        run: |\n", 1)[1])

@@ -41,7 +41,9 @@ it has the standard PR build. This keeps every workflow update reviewable and
 prevents a central change from bypassing the repository's own checks. An open
 workflow-reference PR first incorporates the app's current default branch. If
 only the old pins conflict, the app's current workflow is kept and repinned.
-A conflict involving product changes stays open for manual resolution. Updates
+A conflict involving product changes stays open for manual resolution. Before
+pushing, maintenance checks the actual app inputs and explicit secret names
+against the candidate reusable workflows. An incompatible update stays local. Updates
 use a normal push. The merge gate uses the latest PR-build result for that
 exact head and respects the app's branch rules without an administrator override.
 
