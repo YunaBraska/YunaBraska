@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+# GitHub scopes this queue to the calling repository.
+concurrency:
+  group: apple-testflight
+  queue: max
+
 jobs:
   version:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
