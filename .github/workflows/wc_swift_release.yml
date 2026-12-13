@@ -207,9 +207,32 @@ jobs:
           path: ${{ runner.temp }}/upgrade-proof
           retention-days: 7
 
-  app_store_package:
+  candidate:
     needs: build
     if: inputs.macos_preflight == false && needs.build.outputs.dry_run == 'false' && inputs.app_store_bundle_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    outputs:
+      build: ${{ steps.lookup.outputs.build }}
+    steps:
+      - id: lookup
+        uses: $/.github/actions/store-candidate
+        with:
+          bundle_id: ${{ inputs.app_store_bundle_id }}
+          version: ${{ needs.build.outputs.version }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      - if: steps.lookup.outputs.build != ''
+        run: echo "Reusing Apple build ${{ steps.lookup.outputs.build }} for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  app_store_package:
+    needs: [build, candidate]
+    if: needs.candidate.outputs.build == ''
     uses: ./.github/workflows/wc_macos_app_store.yml
     with:
       app_name: ${{ inputs.app_store_app_name }}
@@ -229,6 +252,7 @@ jobs:
   release:
     needs:
       - build
+      - candidate
       - app_store_package
       - app_store_upload
     if: >-
@@ -236,7 +260,9 @@ jobs:
       !inputs.macos_preflight &&
       needs.build.result == 'success' &&
       needs.build.outputs.dry_run == 'false' &&
-      (inputs.app_store_bundle_id == '' || needs.app_store_upload.result == 'success')
+      (inputs.app_store_bundle_id == '' ||
+       (needs.candidate.result == 'success' &&
+        (needs.candidate.outputs.build != '' || needs.app_store_upload.result == 'success')))
     uses: ./.github/workflows/wc_github_create_release.yml
     with:
       artifact_name: build-workspace

@@ -1,0 +1,22 @@
+name: Find a matching Mac App Store build
+description: Look up a tested main snapshot by commit and verify its build number with Apple.
+inputs:
+  bundle_id:
+    required: true
+    description: Bundle identifier of the app to release.
+  version:
+    required: true
+    description: Exact marketing version from the stable build.
+outputs:
+  build:
+    description: Existing Apple build number, or empty when a new package is needed.
+    value: ${{ steps.lookup.outputs.build }}
+runs:
+  using: composite
+  steps:
+    - id: lookup
+      shell: sh
+      env:
+        BUNDLE_ID: ${{ inputs.bundle_id }}
+        VERSION: ${{ inputs.version }}
+      run: /usr/bin/python3 -I "$GITHUB_ACTION_PATH/candidate.py" >> "$GITHUB_OUTPUT"

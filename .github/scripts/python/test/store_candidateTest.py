@@ -1,0 +1,106 @@
+import json
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
+import os
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
+
+import jwt
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+
+
+SCRIPT = Path(__file__).resolve().parents[3] / "actions/store-candidate/candidate.py"
+
+
+class StoreCandidateTest(unittest.TestCase):
+    def setUp(self):
+        self.output = StringIO()
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.env = dict(GITHUB_REPOSITORY="example/app", GITHUB_SHA="a" * 40,
+                        GH_TOKEN="test", BUNDLE_ID="org.example.app",
+                        VERSION="2026.1.2", API_KEY="test", API_ISSUER="test",
+                        API_PRIVATE_KEY=self.key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode())
+        self.run_info = dict(id=73, event="push", head_sha=self.env["GITHUB_SHA"], head_branch="main",
+                             conclusion="success", path=".github/workflows/build-merge.yml",
+                             referenced_workflows=[{"path": "YunaBraska/YunaBraska/.github/workflows/wc_apple_testflight.yml@" + "b" * 40}])
+        self.build = dict(version="73", processingState="VALID", buildAudienceType="APP_STORE_ELIGIBLE",
+                          expired=False, usesNonExemptEncryption=False)
+        self.requests = []
+
+    def request(self, req, timeout):
+        self.assertEqual(req.get_method(), "GET")
+        url = urlsplit(req.full_url)
+        params = parse_qs(url.query)
+        self.requests.append(url.path)
+        if url.hostname == "api.github.com":
+            self.assertEqual(req.get_header("Authorization"), "Bearer test")
+            self.assertEqual(params["head_sha"], [self.env["GITHUB_SHA"]])
+            self.assertEqual(url.path, "/repos/example/app/actions/workflows/build-merge.yml/runs")
+            data = {"workflow_runs": [self.run_info]}
+        else:
+            self.assertEqual(url.hostname, "api.appstoreconnect.apple.com")
+            token = req.get_header("Authorization").removeprefix("Bearer ")
+            jwt.decode(token, self.key.public_key(), algorithms=["ES256"], audience="appstoreconnect-v1")
+            if url.path == "/v1/apps":
+                self.assertEqual(params["filter[bundleId]"], ["org.example.app"])
+                data = {"data": [{"id": "42", "attributes": {"bundleId": "org.example.app"}}]}
+            else:
+                self.assertEqual(url.path, "/v1/builds")
+                for field, value in (("app", "42"), ("preReleaseVersion.platform", "MAC_OS"),
+                                     ("preReleaseVersion.version", "2026.1.2"), ("version", "73")):
+                    self.assertEqual(params[f"filter[{field}]"], [value])
+                data = {"data": [{"id": "123", "attributes": self.build}]}
+        return BytesIO(json.dumps(data).encode())
+
+    def resolve(self):
+        self.output = StringIO()
+        with patch.dict(os.environ, self.env, clear=True), patch("urllib.request.urlopen", self.request), redirect_stdout(self.output):
+            runpy.run_path(str(SCRIPT), run_name="__main__")
+        return self.output.getvalue().strip()
+
+    def test_exact_snapshot_can_be_reused(self):
+        self.assertEqual(self.resolve(), "build=73")
+
+    def test_a_different_release_date_needs_a_new_package(self):
+        response = self.request
+
+        def no_match(req, timeout):
+            if urlsplit(req.full_url).path == "/v1/builds":
+                self.assertEqual(parse_qs(urlsplit(req.full_url).query)["filter[preReleaseVersion.version]"], ["2026.1.3"])
+                return BytesIO(b'{"data":[]}')
+            return response(req, timeout)
+
+        self.env["VERSION"] = "2026.1.3"
+        with patch.object(self, "request", no_match):
+            self.assertEqual(self.resolve(), "build=")
+
+    def test_unknown_source_is_never_an_apple_candidate(self):
+        for change in (dict(head_sha="c" * 40), dict(head_branch="dev"), dict(conclusion="failure"),
+                       dict(event="pull_request"), dict(referenced_workflows=[])):
+            with self.subTest(change=change), patch.dict(self.run_info, change):
+                self.assertEqual(self.resolve(), "build=")
+        self.assertNotIn("/v1/apps", self.requests)
+
+    def test_only_the_valid_store_build_matches(self):
+        for change in (dict(expired=True), dict(version="74"), dict(buildAudienceType="INTERNAL_ONLY"),
+                       dict(processingState="INVALID"), dict(processingState="FAILED")):
+            with self.subTest(change=change), patch.dict(self.build, change):
+                self.assertEqual(self.resolve(), "build=")
+
+    def test_unresolved_processing_or_compliance_does_not_trigger_a_duplicate(self):
+        for change in (dict(processingState="PROCESSING"), dict(usesNonExemptEncryption=None)):
+            with self.subTest(change=change), patch.dict(self.build, change):
+                with self.assertRaises(SystemExit):
+                    self.resolve()
+                self.assertEqual(self.output.getvalue(), "")
+
+    def test_service_failure_does_not_authorize_an_upload(self):
+        with patch.object(self, "request", side_effect=HTTPError("test", 503, "offline", {}, None)):
+            with self.assertRaises(SystemExit):
+                self.resolve()
+        self.assertEqual(self.output.getvalue(), "")
