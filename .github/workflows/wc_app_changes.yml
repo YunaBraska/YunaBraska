@@ -1,0 +1,39 @@
+name: App build scope
+
+on:
+  workflow_call:
+    outputs:
+      docs_only:
+        description: True only for a verified documentation-only pull request.
+        value: ${{ jobs.scope.outputs.docs_only }}
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          sparse-checkout: .github/workflows
+          sparse-checkout-cone-mode: false
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        shell: sh
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          # Missing history and changes outside known site paths both require a build.
+          if git diff --quiet --no-renames "$BASE...$HEAD_SHA" -- . \
+              ':(exclude)README.md' ':(exclude)docs/Page/**' ':(exclude)docs/site/**' \
+              ':(exclude)docs/app-store/**' ':(exclude).github/workflows/product-pages.yml'; then
+            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+          fi

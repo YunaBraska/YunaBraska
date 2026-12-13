@@ -1,0 +1,14 @@
+name: Apple toolchain
+description: Select the newest stable Xcode on this runner and its bundled Swift.
+runs:
+  using: composite
+  steps:
+    - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+      with:
+        xcode-version: latest-stable
+    - shell: sh
+      run: |
+        set -eu
+        xcodebuild -version
+        xcrun swift --version
+        xcrun --sdk macosx --show-sdk-version

@@ -1,0 +1,27 @@
+name: App version
+description: Resolve a UTC date once or validate the date passed to a downstream package.
+inputs:
+  version:
+    description: Existing date to verify. Omit only in the job that chooses the version.
+    required: false
+outputs:
+  version:
+    description: Public date without leading zeros.
+    value: ${{ steps.date.outputs.version }}
+  build_number:
+    description: Internal build number for Apple packages.
+    value: ${{ github.run_id }}
+runs:
+  using: composite
+  steps:
+    - id: date
+      shell: sh
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -eu
+        if [ -z "$VERSION" ]; then
+          python3 "$GITHUB_ACTION_PATH/version.py" >> "$GITHUB_OUTPUT"
+        else
+          python3 "$GITHUB_ACTION_PATH/version.py" "$VERSION" >> "$GITHUB_OUTPUT"
+        fi

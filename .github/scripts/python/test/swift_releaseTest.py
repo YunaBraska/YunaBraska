@@ -61,6 +61,13 @@ finish()
 
 
 class CanonicalReleaseTest(unittest.TestCase):
+    def test_unchanged_weekly_release_does_not_spend_mac_runner_time(self):
+        workflow = (ROOT / ".github/workflows/wc_swift_release.yml").read_text()
+        job = workflow.split("\n  build:\n", 1)[1].split("\n  macos-upgrade:", 1)[0]
+        self.assertIn("if: needs.mode.outputs.dry_run == 'false'", job)
+        self.assertIn("uses: ./.github/workflows/wc_github_create_release.yml", workflow)
+        self.assertIn("artifact_name: build-workspace", workflow)
+
     def test_signed_preflight_only_accepts_manual_default_branch_with_update_key(self):
         workflow = (ROOT / ".github/workflows/wc_swift_release.yml").read_text()
         step = workflow.split('id: release_info\n', 1)[1].split('\n  build:', 1)[0]

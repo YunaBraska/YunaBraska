@@ -76,3 +76,9 @@ Homebrew owns upgrades for Homebrew installations. Direct GitHub downloads can u
 ## Adapter boundaries
 
 Swift, .NET, and C++ need different archive commands. They share the same input, output, signing, validation, versioning, artifact, and publication boundary. Do not add toolchain switches to the reusable workflow. Keep toolchain setup and archive construction inside the product adapter.
+
+## Product pages and listing material
+
+The shared Pages job checks the built home, documentation, installation and privacy pages before deployment. For products with `docs/app-store/metadata.md` it also warns about missing listing fields and screenshot dimensions. Keep real English captures in `docs/app-store/screenshots/{mac,iphone,ipad}/en-US/` as appropriate. Do not copy credentials, customer data or internal review notes into public materials.
+
+This check cannot establish what Apple has accepted. Confirm the selected build, [screenshot requirements](https://developer.apple.com/help/app-store-connect/reference/screenshot-specifications/), content rights, availability, privacy and export compliance in App Store Connect. Do not submit a replacement while a review is pending.

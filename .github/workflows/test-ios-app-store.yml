@@ -7,6 +7,8 @@ on:
       - .github/workflows/wc_ios_app_store.yml
       - .github/workflows/wc_macos_app_store_upload.yml
       - .github/workflows/test-ios-app-store.yml
+      - .github/actions/apple-toolchain/**
+      - .github/actions/app-version/**
       - .github/actions/check-apple-store/**
       - .github/scripts/python/test/apple_store_policyTest.py
       - .github/scripts/python/test/ios_app_storeTest.py
@@ -23,9 +25,14 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
-      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+      - uses: ./.github/actions/apple-toolchain
+      - id: date
+        uses: ./.github/actions/app-version
+      - uses: ./.github/actions/app-version
         with:
-          xcode-version: latest-stable
+          version: ${{ steps.date.outputs.version }}
+      - name: Verify the build number used for Store packages
+        run: test "${{ steps.date.outputs.build_number }}" = "$GITHUB_RUN_ID"
       - name: Verify Store packaging contract
         run: |
           xcodebuild -version

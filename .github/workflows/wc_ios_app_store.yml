@@ -56,39 +56,20 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           submodules: recursive
 
-      - name: Select latest stable Xcode
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: latest-stable
+      - uses: $/.github/actions/apple-toolchain
 
       - name: Require iOS device SDK 27 or later
         shell: sh
         run: |
           set -eu
-          xcodebuild -version
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           printf 'iPhoneOS SDK: %s\n' "$sdk"
           test "${sdk%%.*}" -ge 27
 
-      - name: "🏷️ Resolve Version"
-        id: version
-        shell: sh
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -eu
-          version="${VERSION}"
-          printf '%s\n' "${version}" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || {
-            printf '%s\n' 'Store version must contain three numeric components.' >&2
-            exit 2
-          }
-          build_number=${GITHUB_RUN_ID}
-          {
-            printf 'version=%s\n' "${version}"
-            printf 'build_number=%s\n' "${build_number}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'version=%s\n' "${version}"
-          printf 'build_number=%s\n' "${build_number}"
+      - id: version
+        uses: $/.github/actions/app-version
+        with:
+          version: ${{ inputs.version || 'invalid' }}
 
       - name: "🔐 Import Distribution Certificate"
         uses: Apple-Actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466 # v7.0.0
