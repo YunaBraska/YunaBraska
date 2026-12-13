@@ -11,7 +11,7 @@ flowchart LR
   P --> G[GitHub release]
 ```
 
-The public product flow stays small: pull request, merge snapshot, stable release, product pages, App Store package, and explicit App Store upload. A merge snapshot is only a tested one-day Actions artifact. It must not create a Git tag, GitHub release, Homebrew update, Sparkle feed, or App Store package. C++ products use the same release boundary as Swift and .NET, but their compiler and package commands remain product-owned.
+The native build verifies the product on pull requests and main. A snapshot never publishes a Git tag, GitHub release, Homebrew update or Sparkle feed. A successful main snapshot can trigger [internal TestFlight delivery](IOS_APP_STORE.md) without submitting the build for public review.
 
 ## Reusable workers
 
@@ -28,8 +28,8 @@ Use native runners for architectures that execute tests. Do not add QEMU as a su
 
 ## Signing and publication
 
-Snapshot builds never use Apple release credentials. A stable macOS release may import the existing Developer ID certificate, notarize its final archive and sign its direct-update feed. The product release coordinator verifies its exact assets and creates the Homebrew cask input before publication. This prevents a generic workflow from guessing product names, archive contents, update paths or package commands.
+Only the separate Store jobs sign and upload internal Apple builds after a snapshot. A stable macOS release may import the existing Developer ID certificate, notarize its final archive and sign its direct-update feed. The product release coordinator verifies its exact assets and creates the Homebrew cask input before publication. This prevents a generic workflow from guessing product names, archive contents, update paths or package commands.
 
-When a second C++ product needs the same release-asset contract, extract that publication boundary then. Do not add generic toolchain switches before there is a real second caller.
+Use the shared `wc_github_create_release.yml` publisher for tested artifacts. `apple-toolchain` selects the latest stable Xcode with its matching Swift compiler. Keep SDK minimum checks and record the actual compiler in native cache keys. Qt source patches and download checksums must match the selected SDK.
 
 The Microsoft Store worker consumes a Windows build with direct-channel donation, paid features and updater entry points disabled. Its ZIP must include app-local runtime DLLs and no separate redistributable installer. The worker installs a signed test copy on a hosted Windows runner and retains the original unsigned MSIX only if activation produces an application window. Microsoft signs the accepted MSIX. A successful package job does not submit or publish the app.

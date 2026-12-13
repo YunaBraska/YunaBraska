@@ -58,22 +58,12 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           submodules: recursive
 
-      - name: "🏷️ Resolve Version"
-        id: version
-        shell: sh
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -eu
-          version="${VERSION}"
-          test -n "${version}"
-          build_number=${GITHUB_RUN_ID}
-          {
-            printf 'version=%s\n' "${version}"
-            printf 'build_number=%s\n' "${build_number}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'version=%s\n' "${version}"
-          printf 'build_number=%s\n' "${build_number}"
+      - uses: $/.github/actions/apple-toolchain
+
+      - id: version
+        uses: $/.github/actions/app-version
+        with:
+          version: ${{ inputs.version || 'invalid' }}
 
       - name: "🔐 Import App Certificate"
         id: application_certificate

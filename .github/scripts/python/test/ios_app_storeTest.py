@@ -1,5 +1,6 @@
 from pathlib import Path
-from datetime import date
+from datetime import datetime, timezone
+import sys
 import subprocess
 import unittest
 
@@ -15,10 +16,7 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
 
     def test_internal_snapshot_uses_utc_date_and_cannot_submit_or_publish(self):
         workflow = (ROOT / ".github/workflows/wc_apple_testflight.yml").read_text()
-        command = next(line.strip() for line in workflow.splitlines() if line.strip().startswith("date -u "))
-        value = subprocess.check_output(["sh", "-c", command.split(" >>")[0]], text=True).strip()
-        self.assertRegex(value, r"^version=[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]?$")
-        date(*map(int, value.removeprefix("version=").split(".")))
+        self.assertIn("uses: $/.github/actions/app-version", workflow)
         self.assertIn("github.ref == 'refs/heads/main'", workflow)
         self.assertIn("github.event_name == 'push' || github.event_name == 'workflow_dispatch'", workflow)
         self.assertIn("if: inputs.ios", workflow)
@@ -51,9 +49,28 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
         self.assertIn('test "${signed_identifier}" = "${TEAM_ID}.${BUNDLE_ID}"', self.workflow)
         self.assertIn('test "$(/usr/libexec/PlistBuddy -c \'Print :CFBundleIdentifier\' "${plist}")" = "${BUNDLE_ID}"', self.workflow)
 
-    def test_requires_a_three_component_store_version(self):
-        self.assertIn("Store version must contain three numeric components.", self.workflow)
-        self.assertIn("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", self.workflow)
+    def test_apple_builds_use_the_same_stable_toolchain_and_marketing_version(self):
+        for name in ("ios_app_store", "macos_app_store", "swift_build_common", "cpp_macos_build"):
+            workflow = (ROOT / f".github/workflows/wc_{name}.yml").read_text()
+            with self.subTest(worker=name):
+                self.assertIn("uses: $/.github/actions/apple-toolchain", workflow)
+                self.assertNotIn("/Applications/Xcode_", workflow)
+                if name != "cpp_macos_build":
+                    self.assertIn("uses: $/.github/actions/app-version", workflow)
+
+    def test_date_version_has_one_spelling_and_no_future_or_snapshot(self):
+        command = [sys.executable, ROOT / ".github/actions/app-version/version.py"]
+        now = datetime.now(timezone.utc).date()
+        actual = subprocess.check_output(command, text=True).strip()
+        today = datetime.now(timezone.utc).date()
+        self.assertIn(actual, {f"version={d.year}.{d.month}.{d.day}" for d in (now, today)})
+        self.assertEqual(subprocess.check_output(command + ["2024.2.29"], text=True), "version=2024.2.29\n")
+        for value in ("", "1.0.0", "v2024.3.1", "2024.02.29", "2025.2.29", "2025.4.31",
+                      "9999.1.1", "2025.3.1-SNAPSHOT", "2025.2.1\nversion=anything"):
+            with self.subTest(value=value):
+                result = subprocess.run(command + [value], text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
 
 
 if __name__ == "__main__":

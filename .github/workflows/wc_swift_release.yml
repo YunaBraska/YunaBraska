@@ -61,8 +61,8 @@ on:
         description: Build commit.
         value: ${{ jobs.build.outputs.commit_sha }}
       dry_run:
-        description: Built a snapshot instead of a release.
-        value: ${{ jobs.build.outputs.dry_run }}
+        description: No releasable changes, native build skipped.
+        value: ${{ jobs.mode.outputs.dry_run }}
       version:
         description: Resolved version.
         value: ${{ jobs.build.outputs.version }}
@@ -145,10 +145,11 @@ jobs:
 
   build:
     needs: mode
+    if: needs.mode.outputs.dry_run == 'false'
     uses: ./.github/workflows/wc_swift_build_common.yml
     with:
       ref: ${{ github.sha }}
-      dry_run: ${{ needs.mode.outputs.dry_run == 'true' }}
+      dry_run: false
       upload_artifact: true
       macos_update_public_key: ${{ inputs.macos_update_public_key }}
       macos_preflight: ${{ inputs.macos_preflight }}
@@ -236,9 +237,10 @@ jobs:
       needs.build.result == 'success' &&
       needs.build.outputs.dry_run == 'false' &&
       (inputs.app_store_bundle_id == '' || needs.app_store_upload.result == 'success')
-    uses: ./.github/workflows/wc_swift_create_github_release.yml
+    uses: ./.github/workflows/wc_github_create_release.yml
     with:
-      run_id: ${{ github.run_id }}
+      artifact_name: build-workspace
+      artifact_path: dist
       commit_sha: ${{ needs.build.outputs.commit_sha }}
       release_notes_prefix: ${{ inputs.release_notes_prefix }}
       version: ${{ needs.build.outputs.version }}

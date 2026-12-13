@@ -55,7 +55,13 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/wc_app_changes.yml
+
   build:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 210
     permissions:
@@ -83,62 +89,21 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
           printf 'commit_sha=%s\n' "${commit_sha}"
 
-      - name: "🏷️ Read Latest Stable Tag"
-        id: latest_tag
+      - id: date_info
+        uses: $/.github/actions/app-version
+
+      - id: version_info
         shell: sh
+        env:
+          DATE: ${{ steps.date_info.outputs.version }}
+          SNAPSHOT: ${{ inputs.dry_run }}
         run: |
           set -eu
-          latest_tag=$(git tag --merged HEAD --sort=-creatordate | awk '/^v?[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
-          {
-            printf 'latest_tag=%s\n' "${latest_tag}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'latest_tag=%s\n' "${latest_tag:-none}"
+          if [ "$SNAPSHOT" = true ]; then DATE="$DATE-SNAPSHOT"; fi
+          echo "version=$DATE" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$SNAPSHOT" >> "$GITHUB_OUTPUT"
 
-      - name: "📅 Read UTC Date"
-        id: date_info
-        shell: sh
-        run: |
-          set -eu
-          date_version=$(date -u '+%Y.%m.%d' | sed -E 's/\.0+([0-9])/\.\1/g')
-          {
-            printf 'date_version=%s\n' "${date_version}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'date_version=%s\n' "${date_version}"
-
-      - name: "🔢 Read Semver"
-        id: semver_info
-        uses: YunaBraska/semver-info-action@180ebf79b3c81785c50cf1f198ee236fc5591504 # v3.0.4
-        with:
-          semver-a: ${{ steps.latest_tag.outputs.latest_tag }}
-          semver-b: 0.0.1
-          fallBack-semver-a: 0.0.1
-          fallBack-semver-b: 0.0.1
-
-      - name: "🏷️ Resolve Version"
-        id: version_info
-        shell: sh
-        run: |
-          set -eu
-          if [ "${{ inputs.dry_run }}" = 'true' ]; then
-            version="${{ steps.semver_info.outputs.next_snapshot }}"
-          else
-            version="${{ steps.date_info.outputs.date_version }}"
-          fi
-          test -n "${version}"
-          {
-            printf 'dry_run=%s\n' "${{ inputs.dry_run }}"
-            printf 'version=%s\n' "${version}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'dry_run=%s\n' "${{ inputs.dry_run }}"
-          printf 'version=%s\n' "${version}"
-
-      - name: "🍎 Read Xcode"
-        shell: sh
-        run: |
-          set -eu
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-version
-          swift --version
+      - uses: $/.github/actions/apple-toolchain
 
       - name: "🔐 Setup Signing"
         id: signing

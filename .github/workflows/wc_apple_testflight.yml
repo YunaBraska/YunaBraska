@@ -30,9 +30,7 @@ jobs:
       version: ${{ steps.date.outputs.version }}
     steps:
       - id: date
-        shell: sh
-        run: |
-          date -u '+version=%Y.%-m.%-d' >> "$GITHUB_OUTPUT"
+        uses: $/.github/actions/app-version
 
   macos:
     needs: version

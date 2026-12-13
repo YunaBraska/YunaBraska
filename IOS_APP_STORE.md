@@ -2,6 +2,8 @@
 
 The iPhone and iPad use one signed IPA. A stable release can upload that IPA for the App Store. Products that opt into TestFlight can also upload a beta after a successful main-branch snapshot. Neither upload submits an app for review.
 
+Use `app-version` to resolve the UTC date once and pass it to both Store packages. Both validate the calendar date before importing certificates. `apple-toolchain` selects the latest stable Xcode on the runner. The iOS SDK minimum still applies.
+
 Keep snapshot builds independent by commit. The shared TestFlight workflow queues up to 100 waiting deliveries per repository so a later build does not replace a waiting one. Builds can finish in a different order than their merges. Check the commit SHA when verifying a delivery.
 
 For products with the standard Store packaging scripts, call `wc_apple_testflight.yml` after the snapshot check. Set `app_name` and `bundle_id`, and enable `ios` only for products that ship on iPhone and iPad. The beta uses the UTC date without leading zeros and the package workflow's build number. It creates no GitHub tag or release and does not select a build for the public listing. A new dispatch creates a new build number. In App Store Connect, enable automatic distribution on an internal TestFlight group to give its existing testers access after Apple processes a compliant build. This does not invite anyone to test.
@@ -47,4 +49,4 @@ Each repository uses its own Base64 values. A provisioning profile is tied to on
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | Password for that export. |
 | `IOS_APP_STORE_PROFILE` | App Store provisioning profile for the product identifier. |
 
-The existing `MACOS_NOTARY_KEY`, `MACOS_NOTARY_KEY_ID` and `MACOS_NOTARY_ISSUER_ID` App Store Connect API key is reused by `wc_macos_app_store_upload.yml`. No second upload credential is needed. Uploading produces a processed build. TestFlight invitations, App Store metadata and App Review submission remain separate product actions.
+The existing `MACOS_NOTARY_KEY`, `MACOS_NOTARY_KEY_ID` and `MACOS_NOTARY_ISSUER_ID` App Store Connect API key is reused by `wc_macos_app_store_upload.yml`. No second upload credential is needed. An accepted upload still requires Apple processing. TestFlight invitations, App Store metadata and App Review submission remain separate product actions.
