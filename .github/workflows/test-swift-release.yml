@@ -14,6 +14,8 @@ on:
       - .github/workflows/wc_product_pages.yml
       - .github/product-pages/check-listing.py
       - .github/scripts/python/test/store_listingTest.py
+      - .github/actions/store-candidate/**
+      - .github/scripts/python/test/store_candidateTest.py
 
 permissions:
   contents: read
@@ -32,3 +34,5 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts/python/test -p store_listingTest.py -v
       - name: Check documentation-only and mixed changes
         run: python3 -m unittest discover -s .github/scripts/python/test -p app_changesTest.py -v
+      - name: Check TestFlight build selection without live credentials
+        run: /usr/bin/python3 -I -m unittest discover -s .github/scripts/python/test -p store_candidateTest.py -v

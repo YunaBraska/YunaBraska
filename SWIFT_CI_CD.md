@@ -1,5 +1,12 @@
 # Swift CI/CD
 
+For a stable release with an App Store target, check successful main snapshots of the same commit first.
+The shared TestFlight workflow uses the GitHub run ID as the Apple build number. Reuse it only for the same
+bundle ID, macOS platform and marketing version after Apple reports a valid, unexpired, Store-eligible build with
+an export answer. Pending processing, missing compliance or an API error stops the upload. Check App Store
+Connect before retrying. Without a matching build the normal signing and upload jobs run.
+This does not select a build for review or submit a version.
+
 ```mermaid
 flowchart LR
   PR[Pull request] --> B[Build and test]
