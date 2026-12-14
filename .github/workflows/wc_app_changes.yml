@@ -32,8 +32,13 @@ jobs:
         run: |
           set -eu
           # Missing history and changes outside known site paths both require a build.
-          if git diff --quiet --no-renames "$BASE...$HEAD_SHA" -- . \
+          # Site configuration can also be packaged as OAuth client metadata.
+          if git diff --quiet --no-renames "$BASE...$HEAD_SHA" -- docs/Page/_config.yml &&
+             git diff --quiet --no-renames "$BASE...$HEAD_SHA" -- . \
               ':(exclude)README.md' ':(exclude)docs/Page/**' ':(exclude)docs/site/**' \
               ':(exclude)docs/app-store/**' ':(exclude).github/workflows/product-pages.yml'; then
             echo 'docs_only=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Check shipped language catalogs
+        if: steps.diff.outputs.docs_only != 'true'
+        uses: $/.github/actions/app-languages
