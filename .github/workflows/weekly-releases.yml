@@ -93,13 +93,17 @@ jobs:
               files="${checkout}/files"
               git clone --quiet --filter=blob:none --depth=1 --branch "${default_branch}" "https://x-access-token:${GH_TOKEN}@github.com/${repository}.git" "${checkout}"
               git -C "${checkout}" fetch --quiet --depth=1 origin "refs/tags/${latest_tag}:refs/tags/${latest_tag}"
-              git -C "${checkout}" diff --name-only "${latest_tag}..HEAD" > "${files}"
+              git -C "${checkout}" diff --no-renames --name-only "${latest_tag}..HEAD" > "${files}"
 
               while IFS= read -r path; do
                 case "${path}" in
+                  docs/Page/_config.yml|docs/third-party/*)
+                    release_changed=true
+                    break
+                    ;;
                   README*|*/README*|docs/*|*/docs/*|*.md|.github/*|.editorconfig|.gitignore|LICENSE*|*/LICENSE*|\
                   .mvn/*|mvnw|mvnw.cmd|gradle/wrapper/*|gradlew|gradlew.bat|.nvmrc|.tool-versions|global.json|\
-                  test/*|tests/*|spec/*|specs/*|*/test/*|*/tests/*|*/spec/*|*/specs/*|\
+                  test/*|tests/*|Tests/*|*/Tests/*|spec/*|specs/*|*/test/*|*/tests/*|*/spec/*|*/specs/*|\
                   example/*|examples/*|benchmark/*|benchmarks/*|*/example/*|*/examples/*|*/benchmark/*|*/benchmarks/*)
                     ;;
                   *)

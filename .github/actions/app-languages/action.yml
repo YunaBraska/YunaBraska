@@ -1,0 +1,7 @@
+name: App language coverage
+description: Check the application catalogs in the pull request without building the app.
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      run: python3 -I "$GITHUB_ACTION_PATH/check.py"

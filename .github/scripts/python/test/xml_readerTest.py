@@ -35,7 +35,7 @@ class MyTestCase(unittest.TestCase):
             xr.start(argparse.Namespace(
                 file=pom_file,
                 pjv=False,
-                xpath=['*//java.version']
+                xpath=['*//java-version']
             ))
         mock_print.assert_called_with('11')
         self.assertEqual(cli.exception.code, 0)

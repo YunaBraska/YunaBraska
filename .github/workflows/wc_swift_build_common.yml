@@ -8,6 +8,10 @@ on:
         required: false
         default: ''
         type: string
+      version:
+        description: Calendar date already selected by the release job.
+        required: false
+        type: string
       dry_run:
         description: Resolve a snapshot.
         required: false
@@ -61,7 +65,7 @@ jobs:
 
   build:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.result != 'failure' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 210
     permissions:
@@ -91,6 +95,8 @@ jobs:
 
       - id: date_info
         uses: $/.github/actions/app-version
+        with:
+          version: ${{ inputs.version }}
 
       - id: version_info
         shell: sh

@@ -65,6 +65,8 @@ class CanonicalReleaseTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/wc_swift_release.yml").read_text()
         job = workflow.split("\n  build:\n", 1)[1].split("\n  macos-upgrade:", 1)[0]
         self.assertIn("if: needs.mode.outputs.dry_run == 'false'", job)
+        self.assertIn("version: ${{ needs.mode.outputs.version }}", job)
+        self.assertIn("uses: $/.github/actions/app-version", workflow)
         self.assertIn("uses: ./.github/workflows/wc_github_create_release.yml", workflow)
         self.assertIn("artifact_name: build-workspace", workflow)
 
@@ -72,7 +74,6 @@ class CanonicalReleaseTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/wc_swift_release.yml").read_text()
         step = workflow.split('id: release_info\n', 1)[1].split('\n  build:', 1)[0]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
-        script = script.replace("${{ inputs.force }}", "false").replace("${{ steps.latest_tag.outputs.latest_tag }}", "")
         for event, ref, key, expected in (
             ("workflow_dispatch", "refs/heads/main", "public-key", 0),
             ("schedule", "refs/heads/main", "public-key", 1),
