@@ -23,14 +23,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  app-versions:
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' && !inputs.workflow_refs_only
+    uses: ./.github/workflows/wc_app_dependencies.yml
+    permissions:
+      contents: read
+
   maintenance:
-    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    needs: app-versions
+    if: ${{ !cancelled() && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
     env:
       GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+      APP_VERSIONS: ${{ needs.app-versions.outputs.catalog }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -224,6 +232,21 @@ jobs:
                   done < "${workflow_files}"
                   rm -f "${workflow_files}"
 
+                  # Only the trusted central script runs. Stage its explicit file list, never the whole checkout.
+                  if [ -n "${APP_VERSIONS}" ] && [ "${workflow_refs_only}" != true ]; then
+                    if ! updates=$(cd "${checkout}" && printf '%s' "${APP_VERSIONS}" | python3 -I "${GITHUB_WORKSPACE}/.github/scripts/app-dependencies.py" apply "${repository}"); then
+                      echo "::error::Dependency refresh failed for ${repository}. Nothing was pushed."
+                      failures=$((failures + 1))
+                      rm -rf "${checkout}"
+                      continue
+                    fi
+                    if [ -n "${updates}" ]; then
+                      printf '%s\n' "${updates}" | git -C "${checkout}" add --pathspec-from-file=-
+                      printf '%s dependency changes:\n%s\n' "${repository}" "${updates}"
+                      changed=true
+                    fi
+                  fi
+
                   if [ "${changed}" = false ] && [ -z "${open_pr}" ]; then
                     rm -rf "${checkout}"
                     continue
@@ -255,11 +278,11 @@ jobs:
                   fi
                   if [ "${changed}" = true ]; then
                     git -C "${checkout}" add .github/workflows
-                    git -C "${checkout}" commit -m 'ci: update shared workflow refs'
+                    git -C "${checkout}" commit -m 'ci: refresh shared workflows and managed dependencies'
                   fi
                   if git -C "${checkout}" push origin HEAD:"${branch}"; then
                     if [ -z "${open_pr}" ]; then
-                      if ! gh pr create --repo "${repository}" --base "${default_branch}" --head "${branch}" --title 'ci: update shared workflow refs' --body 'Updates reusable workflow refs to the tested central revision.' >/dev/null; then
+                      if ! gh pr create --repo "${repository}" --base "${default_branch}" --head "${branch}" --title 'ci: refresh shared workflows and managed dependencies' --body 'Updates shared workflow references and applicable dependency pins. The normal PR build verifies the combined changes.' >/dev/null; then
                         echo "Could not create the workflow reference PR for ${repository}."
                         rm -rf "${checkout}"
                         continue

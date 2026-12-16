@@ -140,7 +140,7 @@ jobs:
   macos-upgrade:
     needs: build
     if: inputs.macos_preflight
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 12
     permissions:
       contents: read

@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/weekly-maintenance.yml
+      - .github/workflows/wc_app_dependencies.yml
+      - .github/scripts/app-dependencies.py
+      - .github/scripts/python/test/app_dependenciesTest.py
       - .github/workflows/test-weekly-maintenance.yml
       - .github/scripts/reconcile-workflow-base.py
       - .github/scripts/check-workflow-calls.rb
@@ -13,6 +16,9 @@ permissions:
   contents: read
 
 jobs:
+  resolve:
+    uses: ./.github/workflows/wc_app_dependencies.yml
+
   reconciliation:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -21,3 +27,4 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s .github/scripts/python/test -p workflow_baseTest.py -v
+      - run: python3 -I -m unittest discover -s .github/scripts/python/test -p app_dependenciesTest.py -v
