@@ -49,6 +49,13 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
         self.assertIn('test "${signed_identifier}" = "${TEAM_ID}.${BUNDLE_ID}"', self.workflow)
         self.assertIn('test "$(/usr/libexec/PlistBuddy -c \'Print :CFBundleIdentifier\' "${plist}")" = "${BUNDLE_ID}"', self.workflow)
 
+    def test_apple_builds_select_xcode_for_the_job_only(self):
+        action = (ROOT / ".github/actions/apple-toolchain/action.yml").read_text()
+        self.assertIn("DEVELOPER_DIR=", action)
+        self.assertIn('>> "$GITHUB_ENV"', action)
+        for command in ("setup-xcode@", "sudo", "xcode-select --switch", "xcode-select -s"):
+            self.assertNotIn(command, action)
+
     def test_apple_builds_use_the_same_stable_toolchain_and_marketing_version(self):
         for name in ("ios_app_store", "macos_app_store", "swift_build_common", "cpp_macos_build"):
             workflow = (ROOT / f".github/workflows/wc_{name}.yml").read_text()

@@ -102,17 +102,16 @@ jobs:
           identity=-
           profile=''
           umask 077
-          keychain="$RUNNER_TEMP/native-build.keychain-db"
-          password=$(uuidgen)
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 7200 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security default-keychain -s "$keychain"
-          security list-keychains -d user -s "$keychain"
+          keychain=''
           if test -n "$CERTIFICATE$CERTIFICATE_PASSWORD"; then
             if test -z "$CERTIFICATE" || test -z "$CERTIFICATE_PASSWORD"; then
               printf 'Set both the macOS signing certificate and its password.\n' >&2; exit 1
             fi
+            keychain="$RUNNER_TEMP/native-build.keychain-db"
+            password=$(uuidgen)
+            security create-keychain -p "$password" "$keychain"
+            security set-keychain-settings -lut 7200 "$keychain"
+            security unlock-keychain -p "$password" "$keychain"
             printf '%s' "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/native-build.p12"
             security import "$RUNNER_TEMP/native-build.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
             security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
@@ -134,6 +133,7 @@ jobs:
             }
           fi
           {
+            printf 'keychain=%s\n' "$keychain"
             printf 'identity=%s\n' "$identity"
             printf 'notary_profile=%s\n' "$profile"
           } >> "$GITHUB_OUTPUT"
@@ -195,6 +195,7 @@ jobs:
       - name: "📦 Package and Sign"
         shell: bash
         env:
+          MACOS_SIGNING_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
           MACOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
           MACOS_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
           SIGN_UPDATES: ${{ inputs.sign_updates }}

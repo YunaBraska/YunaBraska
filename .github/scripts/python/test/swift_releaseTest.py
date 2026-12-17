@@ -10,6 +10,41 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[4]
+
+class SigningScopeTest(unittest.TestCase):
+    def test_apple_builds_use_the_brewfile_without_installing_or_upgrading(self):
+        workflow = (ROOT / ".github/workflows/wc_swift_build_common.yml").read_text()
+        commands = [line.strip() for line in workflow.splitlines() if "brew bundle " in line]
+        self.assertEqual(commands, ["brew bundle check --no-upgrade --verbose",
+                                    "tools=$(brew bundle exec -- /usr/bin/printenv PATH)"])
+        self.assertIn('export PATH="$tools:$PATH"', workflow)
+        self.assertIn("if test -f Brewfile; then", workflow)
+
+    def test_builds_do_not_change_user_keychain_settings(self):
+        for workflow in ("wc_cpp_macos_build", "wc_swift_build_common", "wc_dotnet_build_native"):
+            with self.subTest(workflow=workflow):
+                source = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text()
+                self.assertNotIn("security default-keychain", source)
+                self.assertNotIn("security list-keychains", source)
+                self.assertIn("MACOS_SIGNING_KEYCHAIN", source)
+                self.assertIn("security delete-keychain", source)
+                self.assertIn("if: always()", source)
+
+    def test_unsigned_builds_never_open_a_keychain(self):
+        for workflow in ("wc_cpp_macos_build", "wc_swift_build_common"):
+            with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as directory:
+                source = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text()
+                step = source.split("        id: signing\n", 1)[1].split("\n      - name:", 1)[0]
+                body = textwrap.dedent(step.split("        run: |\n", 1)[1])
+                output = Path(directory) / "output"
+                variables = {name: "" for name in re.findall(r"^          (\w+):", step, re.M)}
+                # No host tools or credentials in an unsigned setup step.
+                variables.update(PATH=directory, RUNNER_TEMP=directory, GITHUB_OUTPUT=str(output),
+                                 SIGN_UPDATES="false", UPDATE_PUBLIC_KEY="")
+                subprocess.run(["/bin/sh", "-ec", body], env=variables, check=True, capture_output=True)
+                self.assertIn("identity=-", output.read_text().splitlines())
+
+
 REVISION = "a" * 40
 VERSION = "2026.11.16"
 

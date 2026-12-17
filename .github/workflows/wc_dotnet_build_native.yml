@@ -120,6 +120,7 @@ jobs:
           test -n "${MACOS_NOTARY_KEY_ID}"
           test -n "${MACOS_NOTARY_ISSUER_ID}"
 
+          umask 077
           credentials_dir=$(mktemp -d "${RUNNER_TEMP}/macos-signing.XXXXXX")
           trap 'rm -rf "${credentials_dir}"' EXIT INT TERM
           keychain_path="${RUNNER_TEMP}/macos-signing.keychain-db"
@@ -132,17 +133,13 @@ jobs:
           security create-keychain -p "${keychain_password}" "${keychain_path}"
           security set-keychain-settings -lut 21600 "${keychain_path}"
           security unlock-keychain -p "${keychain_password}" "${keychain_path}"
-          security import "${certificate_path}" -P "${MACOS_SIGNING_CERTIFICATE_PASSWORD}" -A -t cert -f pkcs12 -k "${keychain_path}"
+          security import "${certificate_path}" -P "${MACOS_SIGNING_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign -t cert -f pkcs12 -k "${keychain_path}"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${keychain_password}" "${keychain_path}"
-          security list-keychains -d user -s "${keychain_path}"
-          security default-keychain -s "${keychain_path}"
           xcrun notarytool store-credentials macos-notary \
             --key "${notary_key_path}" \
             --key-id "${MACOS_NOTARY_KEY_ID}" \
             --issuer "${MACOS_NOTARY_ISSUER_ID}" \
             --keychain "${keychain_path}"
-          mkdir -p "${RUNNER_TEMP}/macos-signing"
-          printf '%s\n' "${keychain_path}" > "${RUNNER_TEMP}/macos-signing/keychain-path"
 
       - name: "📦 Package [${{ inputs.version }}]"
         shell: sh
@@ -175,18 +172,22 @@ jobs:
               --output "${output_dir}"
           }
 
+          if [ "$package" = app-zip ] && [ '${{ inputs.notarize_macos }}' = true ] && [ '${{ inputs.dry_run }}' = false ] && [ ! -f scripts/build-macos-app.sh ]; then
+            echo "Signing requires scripts/build-macos-app.sh." >&2
+            exit 1
+          fi
           if [ "${package}" = 'app-zip' ] && [ -f scripts/build-macos-app.sh ]; then
             package_log="${RUNNER_TEMP}/dotnet-macos-package.log"
             signing_identity='-'
             notary_profile=''
             notary_keychain=''
             if [ '${{ inputs.notarize_macos }}' = 'true' ] && [ '${{ inputs.dry_run }}' = 'false' ]; then
-              notary_keychain=$(cat "${RUNNER_TEMP}/macos-signing/keychain-path")
-              signing_identity=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | sed -n '1p')
+              notary_keychain="$RUNNER_TEMP/macos-signing.keychain-db"
+              signing_identity=$(security find-identity -v -p codesigning "$notary_keychain" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | sed -n '1p')
               test -n "${signing_identity}"
               notary_profile='macos-notary'
             fi
-            VERSION='${{ inputs.version }}' CODESIGN_IDENTITY="${signing_identity}" MACOS_UPDATE_PUBLIC_KEY='${{ inputs.dry_run == false && inputs.macos_update_public_key || '' }}' sh scripts/build-macos-app.sh "${rid}" > "${package_log}"
+            MACOS_SIGNING_KEYCHAIN="$notary_keychain" VERSION='${{ inputs.version }}' CODESIGN_IDENTITY="${signing_identity}" MACOS_UPDATE_PUBLIC_KEY='${{ inputs.dry_run == false && inputs.macos_update_public_key || '' }}' sh scripts/build-macos-app.sh "${rid}" > "${package_log}"
             bundle=$(sed -n '$p' "${package_log}")
             cat "${package_log}"
             test -d "${bundle}"
@@ -233,6 +234,14 @@ jobs:
             esac
           fi
           test -n "$(find "${assets_dir}" -maxdepth 1 -type f -print -quit)"
+
+      - name: Clean macOS signing credentials
+        if: always() && matrix.package == 'app-zip' && inputs.notarize_macos && inputs.dry_run == false
+        shell: sh
+        run: |
+          if test -f "$RUNNER_TEMP/macos-signing.keychain-db"; then
+            security delete-keychain "$RUNNER_TEMP/macos-signing.keychain-db"
+          fi
 
       - name: "📦 Upload Release Assets"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

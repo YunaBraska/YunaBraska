@@ -3,12 +3,35 @@ description: Select the newest stable Xcode on this runner and its bundled Swift
 runs:
   using: composite
   steps:
-    - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-      with:
-        xcode-version: latest-stable
     - shell: sh
       run: |
         set -eu
+        # Select the newest stable installation without switching the machine's Xcode.
+        DEVELOPER_DIR=$(python3 - "$(xcode-select -p)" <<'PY'
+        from pathlib import Path
+        import plistlib
+        import sys
+
+        candidates = [Path(sys.argv[1]), *Path("/Applications").glob("Xcode*.app/Contents/Developer")]
+        stable = {}
+        for developer in candidates:
+            metadata = developer.parent / "version.plist"
+            if not (developer / "usr/bin/xcodebuild").is_file() or not metadata.is_file():
+                continue
+            info = plistlib.loads(metadata.read_bytes())
+            version = info["CFBundleShortVersionString"].split(".")
+            name = developer.parent.parent.name.lower()
+            if "beta" in name or "rc" in name or not info["ProductBuildVersion"][-1].isdigit():
+                continue
+            if all(part.isdigit() for part in version):
+                stable.setdefault(tuple(map(int, version)), developer)
+        if not stable:
+            sys.exit("Install a stable Xcode before starting this build.")
+        print(stable[max(stable)])
+        PY
+        )
+        export DEVELOPER_DIR
+        printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
         xcodebuild -version
         xcrun swift --version
         xcrun --sdk macosx --show-sdk-version
