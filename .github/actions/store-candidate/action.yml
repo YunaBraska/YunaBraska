@@ -19,4 +19,4 @@ runs:
       env:
         BUNDLE_ID: ${{ inputs.bundle_id }}
         VERSION: ${{ inputs.version }}
-      run: /usr/bin/python3 -I "$GITHUB_ACTION_PATH/candidate.py" >> "$GITHUB_OUTPUT"
+      run: '"${STORE_PYTHON:-/usr/bin/python3}" -I "$GITHUB_ACTION_PATH/candidate.py" >> "$GITHUB_OUTPUT"'
