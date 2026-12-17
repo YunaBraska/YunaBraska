@@ -31,7 +31,7 @@ permissions:
 jobs:
   upload:
     name: "🛍️ upload"
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 30
     permissions:
       contents: read

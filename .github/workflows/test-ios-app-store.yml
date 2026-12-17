@@ -5,7 +5,10 @@ on:
     paths:
       - .github/workflows/wc_apple_testflight.yml
       - .github/workflows/wc_ios_app_store.yml
+      - .github/workflows/wc_macos_app_store.yml
       - .github/workflows/wc_macos_app_store_upload.yml
+      - .github/workflows/wc_cpp_macos_build.yml
+      - .github/workflows/wc_swift_build_common.yml
       - .github/workflows/test-ios-app-store.yml
       - .github/actions/apple-toolchain/**
       - .github/actions/app-version/**

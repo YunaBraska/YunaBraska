@@ -17,6 +17,14 @@ The package workflow verifies the final Store bundle's identifier, hardened sign
 
 The package workflow never uploads a build or submits an App Store version by itself. The separate `wc_macos_app_store_upload.yml` inspects the exact signed upload file before passing it to `xcrun altool`. The gate checks for known donation and external checkout links, in-app purchase APIs or configuration, and Sparkle files or configuration. It also runs for TestFlight and for products that build their own Store packages. Static checks cannot prove there are no dynamically constructed links or product-specific updaters. Product tests must still verify that Store builds expose no payments or independent update paths. The upload job never submits a version for App Review. A configured stable Swift release chains both jobs before its GitHub tag and release, so a failed Store upload cannot leave a successful public release behind.
 
+## Xcode selection
+
+The shared Apple builds use GitHub's [xcode-27 runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) on Arm. Intel builds keep their Intel runner. When GitHub adds a new major Xcode image, the runner label needs updating.
+
+The [apple-toolchain action](.github/actions/apple-toolchain/action.yml) compares installed builds with [Apple releases](https://developer.apple.com/news/releases/rss/). An exact build match counts even if the app folder still says Release Candidate. If the newest release is missing, the job warns and uses the newest stable Xcode available. Offline it uses local version data. Store SDK checks still apply.
+
+Check the action log for the Xcode version, build number, Swift and SDK. The action sets `DEVELOPER_DIR` for this job only. It never installs Xcode or changes the Mac's default.
+
 ## Contract
 
 Each Store-ready product calls `wc_macos_app_store.yml` with the final stable release version. The product supplies its bundle name and Store bundle identifier. It must provide this executable adapter:
