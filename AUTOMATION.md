@@ -34,6 +34,18 @@ flowchart LR
 
 Node maintenance follows the same explicit-check pattern as Maven Wrapper and Homebrew: GitHub may suppress the automatic pull-request event created by `GITHUB_TOKEN`, so it dispatches the repository's existing `🧪 CI · Pull Request` for the exact maintenance branch. These maintenance jobs grant `actions: write` only for that dispatch; they never start a release or publish artifacts. Central weekly maintenance recognizes a successful dispatched `build-pr.yml` run for the exact `bot/maintenance-*` commit as its green check; ordinary PR checks remain the gate for Dependabot and human PRs.
 
+## Draft pull requests
+
+Drafts run `wc_draft.yml` on Linux. It parses the workflow files without running
+project code or using publishing credentials. This check is not a build result.
+The caller listens for `ready_for_review` even when the commit did not change.
+It gates the entire build call, not the required jobs inside it. Ready PRs use the
+normal path filters and cancel superseded PR runs. Manual builds stay available.
+Weekly pin PRs migrate the original Java and Node callers once. Custom callers
+keep their own triggers. Archived repositories are excluded.
+
+## Shared workflow references
+
 Shared workflow references are immutable full commit IDs. Weekly maintenance updates
 them through the same tested maintenance-PR path instead of using a mutable branch
 reference. A repository without `build-pr.yml` is deliberately left untouched until
