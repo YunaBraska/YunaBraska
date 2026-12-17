@@ -1,6 +1,9 @@
+from contextlib import redirect_stderr
 import hashlib
+import io
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -21,8 +24,8 @@ class MaintenanceTest(unittest.TestCase):
             {"identity": "sparkle", "state": {"version": "2.9.9", "revision": "2" * 40}}
         ]}))
 
-    def apply(self, version="2.10.0", repo="pearch_ha"):
-        catalog = {"sparkle": {"version": version, "revision": "3" * 40}}
+    def apply(self, version="2.10.0", repo="pearch_ha", tool="sparkle"):
+        catalog = {tool: {"version": version, "revision": "3" * 40}}
         return subprocess.run([sys.executable, "-I", SCRIPT, "apply", "YunaBraska/" + repo],
                               input=json.dumps(catalog), cwd=self.root, text=True, capture_output=True)
 
@@ -57,8 +60,7 @@ class MaintenanceTest(unittest.TestCase):
         sdk = self.root / "tools/qt-version"
         sdk.parent.mkdir()
         sdk.write_text("6.12.1\n")
-        result = subprocess.run([sys.executable, "-I", SCRIPT, "apply", "YunaBraska/Viamiora"],
-                                input='{"qt":{"version":"6.12.2"}}', cwd=self.root, text=True, capture_output=True)
+        result = self.apply("6.12.2", "Viamiora", "qt")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("tools/qt-version\n", result.stdout)
         self.assertEqual("6.12.2\n", sdk.read_text())
@@ -70,3 +72,29 @@ class MaintenanceTest(unittest.TestCase):
         self.assertNotEqual(0, self.apply().returncode)
         self.assertIn("2.9.9", target.read_text())
         self.assertIn("2.9.9", self.lock.read_text())
+
+    def test_only_apple_releases_present_on_a_listed_github_image_qualify(self):
+        pages = {
+            "README.md": b"`xcode-27` or `xcode-27-xlarge` and `xcode-28`",
+            "xcode-27-arm64-Readme.md": b"| 27.3 | 27C47 | /Applications/Xcode_27.3.app |",
+            "xcode-28-arm64-Readme.md": b"| 28 RC | 28A12 | /Applications/Xcode_28.app |",
+        }
+        resolve = runpy.run_path(str(SCRIPT))["resolve_xcode"]
+
+        def release(*titles):
+            items = "".join(f"<item><title>{t}</title></item>" for t in titles)
+            pages["rss"] = f"<rss><channel>{items}</channel></rss>".encode()
+            return resolve(lambda url: pages.get(Path(url).name) or self.fail(url))
+
+        titles = ["Xcode 27.3 (27C47)", "Xcode 28 beta (28A12)", "Xcode 28 (28A13)", "Xcode 29 (29A10)"]
+        self.assertEqual(release(*titles), {"xcode": {"version": "27"}})
+        self.assertEqual(release(*titles, "Xcode 28 (28A12)"), {"xcode": {"version": "28"}})
+        with redirect_stderr(io.StringIO()) as log:
+            pages.clear()
+            self.assertEqual(release("Xcode 28 beta (28A12)"), {})
+            pages["README.md"] = b"unavailable"
+            self.assertEqual(release(*titles), {})
+            self.assertIn("Keeping existing labels", log.getvalue())
+
+    def test_invalid_xcode_major_is_rejected_before_updating(self):
+        self.assertNotEqual(self.apply("28; invalid", "YunaBraska", "xcode").returncode, 0)

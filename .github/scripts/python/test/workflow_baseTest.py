@@ -1,12 +1,20 @@
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "reconcile-workflow-base.py"
+
+
+def maintenance_step(marker):
+    workflow = SCRIPT.parents[1] / "workflows/weekly-maintenance.yml"
+    select = ('steps = YAML.load_file(ARGV[0])["jobs"]["maintenance"]["steps"]; '
+              'print steps.find { |step| step["run"].to_s.include?(ARGV[1]) }.fetch("run")')
+    return subprocess.check_output(["ruby", "-ryaml", "-e", select, workflow, marker], text=True)
 
 
 class WorkflowBaseTest(unittest.TestCase):
@@ -33,6 +41,34 @@ class WorkflowBaseTest(unittest.TestCase):
 
     def reconcile(self):
         return subprocess.run([sys.executable, SCRIPT, "main"], cwd=self.repo, capture_output=True)
+
+    def test_xcode_dry_run_upgrades_only_shared_apple_jobs_without_publishing(self):
+        workflows = self.path.parent
+        shutil.copytree(SCRIPT.parents[1] / "workflows", workflows, dirs_exist_ok=True)
+        (self.repo / ".github/scripts").mkdir()
+        shutil.copy(SCRIPT.with_name("app-dependencies.py"), self.repo / ".github/scripts")
+        old = (workflows / "test-ios-app-store.yml").read_text().split("runs-on: xcode-")[1].splitlines()[0]
+        self.path.write_text(f"jobs:\n  other:\n    runs-on: xcode-{old}\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "existing runners")
+        head = self.git("rev-parse", "HEAD")
+        step = maintenance_step("gh pr create --draft")
+        new = str(int(old) + 1)
+        expected = {}
+        for path in workflows.glob("*.yml"):
+            data = path.read_text()
+            if ".github/actions/apple-toolchain" in data:
+                self.assertIn(f"xcode-{old}", data, path)
+                data = data.replace(f"xcode-{old}", f"xcode-{new}")
+            expected[path] = data
+        for major, change in [(new, True), (new, False), (old, False)]:
+            env = dict(PATH=os.environ["PATH"], DRY_RUN="true", GITHUB_REPOSITORY="YunaBraska/YunaBraska",
+                       APP_VERSIONS=json.dumps({"xcode": {"version": major}}))
+            diff = subprocess.check_output(["sh", "-ec", step], cwd=self.repo, env=env, text=True)
+            self.assertEqual(self.git("rev-parse", "HEAD"), head)
+            for path, data in expected.items():
+                self.assertEqual(path.read_text(), data, path)
+            self.assertEqual(f"+    runs-on: xcode-{new}" in diff, change)
 
     def test_pins_conflict_keeps_latest_caller_settings_without_rewriting_history(self):
         self.commit("b", "old")
@@ -88,8 +124,7 @@ class WeeklyMergeTest(unittest.TestCase):
             self.assertNotEqual(validate(accepts_store + "    secrets:\n      SIGNING: {required: true}\n").returncode, 0)
 
     def test_only_a_green_current_head_can_merge_and_missing_checks_use_normal_dispatch(self):
-        workflow = (SCRIPT.parents[1] / "workflows/weekly-maintenance.yml").read_text()
-        step = textwrap.dedent(workflow.split("        run: |\n", 1)[1])
+        step = maintenance_step("merge_ready_prs()")
         merge = step[step.index("merge_ready_prs()"):step.index('\nsync_shared_workflow_refs "${GITHUB_SHA}"')]
         fake_gh = """#!/bin/sh
 set -eu

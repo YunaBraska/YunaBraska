@@ -12,7 +12,7 @@ on:
       runners:
         description: JSON list of native macOS runner labels.
         type: string
-        default: '["macos-latest", "macos-15-intel"]'
+        default: '["xcode-27", "macos-15-intel"]'
       prepare_command:
         type: string
         required: true

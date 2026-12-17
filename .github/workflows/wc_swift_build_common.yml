@@ -66,7 +66,7 @@ jobs:
   build:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'failure' && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 210
     permissions:
       contents: read
@@ -151,7 +151,15 @@ jobs:
 
       - name: "🧪 Test"
         shell: sh
-        run: sh scripts/check.sh
+        run: |
+          set -eu
+          if test -f Brewfile; then
+            brew bundle check --no-upgrade --verbose
+            # Homebrew filters the environment, including the job's DEVELOPER_DIR.
+            tools=$(brew bundle exec -- /usr/bin/printenv PATH)
+            export PATH="$tools:$PATH"
+          fi
+          exec sh scripts/check.sh
 
       - name: "🧼 Check Sources"
         shell: sh
