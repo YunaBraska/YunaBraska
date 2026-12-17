@@ -1,4 +1,6 @@
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,19 +42,33 @@ class WorkflowBaseTest(unittest.TestCase):
     def reconcile(self):
         return subprocess.run([sys.executable, SCRIPT, "main"], cwd=self.repo, capture_output=True)
 
-    def test_xcode_dry_run_shows_the_proposed_label_without_publishing(self):
-        target = self.repo / ".github/scripts"
-        target.mkdir()
-        (target / "app-dependencies.py").write_bytes(SCRIPT.with_name("app-dependencies.py").read_bytes())
-        self.path.write_text("jobs:\n  build:\n    runs-on: xcode-27\n    steps:\n      - uses: ./.github/actions/apple-toolchain\n")
-        self.git("commit", "-qam", "existing runner")
-        before = self.git("rev-parse", "HEAD")
-        result = subprocess.run(["sh", "-ec", maintenance_step("gh pr create --draft")], cwd=self.repo,
-                                env={"PATH": os.environ["PATH"], "DRY_RUN": "true", "GITHUB_REPOSITORY": "YunaBraska/YunaBraska",
-                                     "APP_VERSIONS": '{"xcode":{"version":"28"}}'},
-                                text=True, capture_output=True, check=True)
-        self.assertIn("+    runs-on: xcode-28", result.stdout)
-        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+    def test_xcode_dry_run_upgrades_only_shared_apple_jobs_without_publishing(self):
+        workflows = self.path.parent
+        shutil.copytree(SCRIPT.parents[1] / "workflows", workflows, dirs_exist_ok=True)
+        (self.repo / ".github/scripts").mkdir()
+        shutil.copy(SCRIPT.with_name("app-dependencies.py"), self.repo / ".github/scripts")
+        old = (workflows / "test-ios-app-store.yml").read_text().split("runs-on: xcode-")[1].splitlines()[0]
+        self.path.write_text(f"jobs:\n  other:\n    runs-on: xcode-{old}\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "existing runners")
+        head = self.git("rev-parse", "HEAD")
+        step = maintenance_step("gh pr create --draft")
+        new = str(int(old) + 1)
+        expected = {}
+        for path in workflows.glob("*.yml"):
+            data = path.read_text()
+            if ".github/actions/apple-toolchain" in data:
+                self.assertIn(f"xcode-{old}", data, path)
+                data = data.replace(f"xcode-{old}", f"xcode-{new}")
+            expected[path] = data
+        for major, change in [(new, True), (new, False), (old, False)]:
+            env = dict(PATH=os.environ["PATH"], DRY_RUN="true", GITHUB_REPOSITORY="YunaBraska/YunaBraska",
+                       APP_VERSIONS=json.dumps({"xcode": {"version": major}}))
+            diff = subprocess.check_output(["sh", "-ec", step], cwd=self.repo, env=env, text=True)
+            self.assertEqual(self.git("rev-parse", "HEAD"), head)
+            for path, data in expected.items():
+                self.assertEqual(path.read_text(), data, path)
+            self.assertEqual(f"+    runs-on: xcode-{new}" in diff, change)
 
     def test_pins_conflict_keeps_latest_caller_settings_without_rewriting_history(self):
         self.commit("b", "old")

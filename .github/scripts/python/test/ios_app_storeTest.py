@@ -51,16 +51,6 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
         self.assertIn('test "${signed_identifier}" = "${TEAM_ID}.${BUNDLE_ID}"', self.workflow)
         self.assertIn('test "$(/usr/libexec/PlistBuddy -c \'Print :CFBundleIdentifier\' "${plist}")" = "${BUNDLE_ID}"', self.workflow)
 
-    def test_shared_apple_jobs_use_the_same_runner_as_the_store_test(self):
-        workflows = ROOT / ".github/workflows"
-        runner = next(line.split()[-1] for line in (workflows / "test-ios-app-store.yml").read_text().splitlines()
-                      if line.strip().startswith("runs-on:"))
-        self.assertRegex(runner, r"^xcode-[1-9][0-9]*$")
-        for name in ("ios_app_store", "macos_app_store", "macos_app_store_upload", "swift_build_common"):
-            with self.subTest(workflow=name):
-                self.assertIn(f"runs-on: {runner}\n", (workflows / f"wc_{name}.yml").read_text())
-        self.assertIn(f'["{runner}", "macos-15-intel"]', (workflows / "wc_cpp_macos_build.yml").read_text())
-
     def test_only_stable_installations_are_selected_by_version_in_an_offline_job(self):
         with tempfile.TemporaryDirectory() as root:
             script = ROOT / ".github/actions/apple-toolchain/select-xcode.py"
@@ -99,12 +89,18 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
             self.assertNotIn(command, action)
 
     def test_apple_builds_use_the_same_stable_toolchain_and_marketing_version(self):
-        for name in ("ios_app_store", "macos_app_store", "swift_build_common", "cpp_macos_build"):
-            workflow = (ROOT / f".github/workflows/wc_{name}.yml").read_text()
+        workflows = ROOT / ".github/workflows"
+        runner = next(line.split()[-1] for line in (workflows / "test-ios-app-store.yml").read_text().splitlines()
+                      if line.strip().startswith("runs-on:"))
+        self.assertRegex(runner, r"^xcode-[1-9][0-9]*$")
+        for name in ("ios_app_store", "macos_app_store", "macos_app_store_upload", "swift_build_common", "cpp_macos_build"):
+            workflow = (workflows / f"wc_{name}.yml").read_text()
             with self.subTest(worker=name):
+                label = f'["{runner}", "macos-15-intel"]' if name == "cpp_macos_build" else f"runs-on: {runner}\n"
+                self.assertIn(label, workflow)
                 self.assertIn("uses: $/.github/actions/apple-toolchain", workflow)
                 self.assertNotIn("/Applications/Xcode_", workflow)
-                if name != "cpp_macos_build":
+                if name not in ("cpp_macos_build", "macos_app_store_upload"):
                     self.assertIn("uses: $/.github/actions/app-version", workflow)
 
     def test_date_version_has_one_spelling_and_no_future_or_snapshot(self):

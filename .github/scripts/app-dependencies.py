@@ -5,7 +5,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
 
@@ -25,9 +24,13 @@ def newest(tags, prefix, series):
     return max(candidates, key=version)
 
 
+def download(url, timeout=15, retries=0):
+    return subprocess.check_output(["curl", "--proto", "=https", "-fsSL", "--retry", str(retries),
+                                    "--max-time", str(timeout), url])
+
+
 def digest(url):
-    archive = subprocess.check_output(["curl", "--proto", "=https", "-fsSL", "--retry", "2",
-                                       "--max-time", "180", url])
+    archive = download(url, timeout=180, retries=2)
     if not archive.startswith((b"\x1f\x8b", b"\xfd7zXZ\x00")):
         raise ValueError("Unexpected archive: " + url)
     return hashlib.sha256(archive).hexdigest()
@@ -40,34 +43,25 @@ def asset(release, name):
     return item["digest"].split(":")[1]
 
 
-def xcode_runner(titles, inventory):
-    labels = set(re.findall(r"`xcode-([1-9][0-9]*)`", inventory("README.md")))
-    builds = {}
-    for title in titles:
-        match = re.fullmatch(r"Xcode ([1-9][0-9]*)(?:\.[0-9]+)* \(([A-Za-z0-9]+)\)", title.strip())
-        if match and match[1] in labels:
-            builds.setdefault(match[1], set()).add(match[2])
-    for major in sorted(builds, key=int, reverse=True):
-        image = inventory(f"images/macos/xcode-{major}-arm64-Readme.md")
-        for row in image.splitlines():
-            fields = row.split("|")
-            if len(fields) >= 5 and fields[2].strip() in builds[major] and "/Applications/Xcode" in fields[3]:
-                return major
-    return None
-
-
-def resolve_xcode():
-    def inventory(path):
-        with urlopen("https://raw.githubusercontent.com/actions/runner-images/main/" + path, timeout=15) as page:
-            return page.read().decode()
-
+def resolve_xcode(fetch=download):
+    base = "https://raw.githubusercontent.com/actions/runner-images/main/"
     try:
-        with urlopen("https://developer.apple.com/news/releases/rss/", timeout=15) as feed:
-            releases = ET.parse(feed).iterfind("channel/item/title")
-        major = xcode_runner((item.text or "" for item in releases), inventory)
-        if major:
-            return {"xcode": {"version": major}}
-    except (OSError, ET.ParseError, LookupError, ValueError) as error:
+        feed = ET.fromstring(fetch("https://developer.apple.com/news/releases/rss/"))
+        builds = {}
+        for title in feed.iterfind("channel/item/title"):
+            match = re.fullmatch(r"Xcode ([1-9][0-9]*)(?:\.[0-9]+)* \(([A-Za-z0-9]+)\)", (title.text or "").strip())
+            if match:
+                builds.setdefault(match[1], set()).add(match[2])
+        labels = fetch(base + "README.md").decode() if builds else ""
+        for major in sorted(builds, key=int, reverse=True):
+            if f"`xcode-{major}`" not in labels:
+                continue
+            image = fetch(base + f"images/macos/xcode-{major}-arm64-Readme.md")
+            for row in image.decode().splitlines():
+                fields = row.split("|")
+                if len(fields) >= 5 and fields[2].strip() in builds[major] and "/Applications/Xcode" in fields[3]:
+                    return {"xcode": {"version": major}}
+    except (OSError, subprocess.CalledProcessError, ET.ParseError, LookupError, ValueError) as error:
         print(error, file=sys.stderr)
     print("::warning::No confirmed Xcode runner. Keeping existing labels.", file=sys.stderr)
     return {}
