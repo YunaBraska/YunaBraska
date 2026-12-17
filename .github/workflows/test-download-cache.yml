@@ -1,0 +1,44 @@
+name: Download cache checks
+
+on:
+  pull_request:
+    paths:
+      - .github/actions/cache-download/**
+      - .github/workflows/test-download-cache.yml
+      - .github/workflows/wc_java_build_common.yml
+      - .github/workflows/wc_java_release.yml
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      LICENSE_URL: https://raw.githubusercontent.com/actions/cache/55cc8345863c7cc4c66a329aec7e433d2d1c52a9/LICENSE
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+      - id: license
+        uses: ./.github/actions/cache-download
+        with:
+          url: ${{ env.LICENSE_URL }}
+          sha256: 7d070f6b64d9bcc530fe99cc21eaaa4b3c364e0b2d367d7735671fa202a03b32
+      - name: Read the verified file
+        env:
+          FILE: ${{ steps.license.outputs.path }}
+        run: grep -F 'MIT License' "$FILE"
+      - name: Try an incorrect checksum
+        id: mismatch
+        continue-on-error: true
+        uses: ./.github/actions/cache-download
+        with:
+          url: ${{ env.LICENSE_URL }}
+          sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+      - name: Reject unverified output
+        env:
+          RESULT: ${{ steps.mismatch.outcome }}
+          FILE: ${{ steps.mismatch.outputs.path }}
+        run: test "$RESULT" = failure && test -z "$FILE"

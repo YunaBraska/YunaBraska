@@ -1,0 +1,53 @@
+name: Cache a verified download
+description: Fetch a public HTTPS file once per SHA-256 and verify it on every use.
+inputs:
+  url:
+    description: Public HTTPS URL without credentials.
+    required: true
+  sha256:
+    description: Expected SHA-256 in lowercase hexadecimal.
+    required: true
+outputs:
+  path:
+    description: Absolute path of the verified file.
+    value: ${{ steps.download.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: file
+      shell: bash
+      env:
+        URL: ${{ inputs.url }}
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -eu
+        [[ "$URL" == https://?* ]] || { echo "Expected a public HTTPS URL" >&2; exit 1; }
+        [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid SHA-256" >&2; exit 1; }
+        [[ ! -L .cache && ! -L .cache/verified-downloads ]] || { echo "Invalid cache directory" >&2; exit 1; }
+        echo "path=.cache/verified-downloads/$SHA256" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps.file.outputs.path }}
+        key: download-${{ inputs.sha256 }}
+    - id: download
+      shell: bash
+      env:
+        URL: ${{ inputs.url }}
+        SHA256: ${{ inputs.sha256 }}
+        FILE: ${{ steps.file.outputs.path }}
+      run: |
+        set -eu
+        verified() {
+          local sum
+          sum=$(shasum -a 256 < "$1") && [[ "${sum%% *}" == "$SHA256" ]]
+        }
+        [[ ! -L "$FILE" && ! -d "$FILE" ]] || { echo "Invalid cache file" >&2; exit 1; }
+        if [[ ! -f "$FILE" ]] || ! verified "$FILE"; then
+          mkdir -p "$(dirname "$FILE")"
+          tmp=$(mktemp "$FILE.XXXXXX")
+          trap 'rm -f "$tmp"' EXIT
+          curl -qfsSL --globoff --proto '=https' --proto-redir '=https' --max-time 300 -o "$tmp" -- "$URL"
+          verified "$tmp" || { echo "SHA-256 mismatch" >&2; exit 1; }
+          mv -f "$tmp" "$FILE"
+        fi
+        echo "path=$PWD/$FILE" >> "$GITHUB_OUTPUT"

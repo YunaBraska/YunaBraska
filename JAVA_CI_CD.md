@@ -24,6 +24,49 @@ Build resolves one version, writes it only to its workspace POM, and tests it. W
 - Never delete or replace a running server executable: its shutdown path needs that executable to stop the child process.
 - A test suite must leave no process for the next repository in the same maintenance runner.
 
+## Test downloads
+
+Maven dependencies already use the Maven cache. For other public files, choose
+one of the following options. Keep credentials and private files out of both.
+
+**Your tests download files.** Have them look in `.cache/test-downloads` under
+the project root before downloading. Set one input on the common build or
+release call. Omit it to keep the current behavior.
+
+```yaml
+jobs:
+  build:
+    uses: YunaBraska/YunaBraska/.github/workflows/wc_java_build_common.yml@<FULL_COMMIT_SHA>
+    with:
+      download_cache_key: test-tools-v3
+```
+
+The build restores that directory before Maven verification. On a miss, a
+successful job can save it if the runner permits cache writes. The key changes on a new UTC day, runner OS or
+architecture, or upstream version. Change the input when the test files change
+within a day. There is no fallback to yesterday's files. An offline run needs a
+hit for today's key. The cache service controls when old entries are deleted.
+
+**A step needs one public file.** Use the [download action](.github/actions/cache-download/action.yml)
+in a job you control. For example, fetch a license at a fixed revision.
+
+```yaml
+- id: license
+  uses: YunaBraska/YunaBraska/.github/actions/cache-download@<FULL_COMMIT_SHA>
+  with:
+    url: https://raw.githubusercontent.com/actions/cache/55cc8345863c7cc4c66a329aec7e433d2d1c52a9/LICENSE
+    sha256: 7d070f6b64d9bcc530fe99cc21eaaa4b3c364e0b2d367d7735671fa202a03b32
+- run: grep -F 'MIT License' "$FILE"
+  env:
+    FILE: ${{ steps.license.outputs.path }}
+```
+
+Run this step after checkout. The action uses Bash, curl, shasum and
+actions/cache. It stores files under `.cache/verified-downloads`. It checks the SHA-256
+even on a cache hit. Update the URL and trusted checksum together for a new
+release. A moving URL alone does not detect updates. A checksum mismatch
+stops the step before it returns a file.
+
 ## POM migration baseline
 
 - Use `<version>1.0.0</version>` and define `project.build.outputTimestamp`.
