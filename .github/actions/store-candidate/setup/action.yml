@@ -1,0 +1,18 @@
+name: Prepare TestFlight Python
+description: Use the runner's ES256 support or install it in a temporary environment before credentials are available.
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      run: |
+        set -eu
+        python=/usr/bin/python3
+        if ! "$python" -I -c 'from jwt.algorithms import ECAlgorithm' 2>/dev/null; then
+          directory=$(mktemp -d "$RUNNER_TEMP/store-python.XXXXXXXX")
+          python3 -I -m venv "$directory"
+          python="$directory/bin/python"
+          "$python" -I -m pip install --disable-pip-version-check --only-binary=:all: \
+            'PyJWT[crypto]==2.15.1' 'cryptography==51.0.1'
+          "$python" -I -c 'from jwt.algorithms import ECAlgorithm'
+        fi
+        printf 'STORE_PYTHON=%s\n' "$python" >> "$GITHUB_ENV"

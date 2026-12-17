@@ -56,5 +56,6 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts/python/test -p store_listingTest.py -v
       - name: Check documentation-only and mixed changes
         run: python3 -m unittest discover -s .github/scripts/python/test -p app_changesTest.py -v
+      - uses: ./.github/actions/store-candidate/setup
       - name: Check TestFlight build selection without live credentials
-        run: /usr/bin/python3 -I -m unittest discover -s .github/scripts/python/test -p store_candidateTest.py -v
+        run: '"$STORE_PYTHON" -I -m unittest discover -s .github/scripts/python/test -p store_candidateTest.py -v'

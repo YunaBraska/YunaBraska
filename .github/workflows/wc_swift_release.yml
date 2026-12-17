@@ -199,6 +199,7 @@ jobs:
     outputs:
       build: ${{ steps.lookup.outputs.build }}
     steps:
+      - uses: $/.github/actions/store-candidate/setup
       - id: lookup
         uses: $/.github/actions/store-candidate
         with:
