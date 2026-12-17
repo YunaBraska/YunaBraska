@@ -1,3 +1,5 @@
+import base64
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from datetime import datetime, timezone
 import sys
@@ -44,8 +46,56 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, self.workflow)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Store profiles require PlistBuddy")
+    def test_missing_installer_identity_fails_and_removes_the_job_directory(self):
+        import plistlib
+        action = ROOT / ".github/actions/apple-signing"
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            # Only these utilities and the test security command are reachable.
+            for exe in ("bin/sh", "bin/rm", "bin/cat", "usr/bin/awk", "usr/bin/mktemp", "usr/bin/base64", "usr/bin/uuidgen"):
+                (root / Path(exe).name).symlink_to("/" + exe)
+            security = root / "security"
+            security.write_text("""#!/bin/sh
+case "$1" in
+  create-keychain) > "$4" ;;
+  import|set-keychain-settings|unlock-keychain|set-key-partition-list) ;;
+  cms) cat "$4" ;;
+  find-identity) echo '1) APP "Mac App Distribution: Fixture"' ;;
+  delete-keychain) rm "$2" ;;
+  *) exit 2 ;;
+esac
+""")
+            security.chmod(0o700)
+            profile = {"Name": "Test", "UUID": "ABCD", "TeamIdentifier": ["TEAM"],
+                       "Entitlements": {"com.apple.application-identifier": "TEAM.test"}}
+            env = dict(PATH=temp, RUNNER_TEMP=temp, GITHUB_ACTION_PATH=str(action), GITHUB_OUTPUT=str(root / "output"),
+                       DISTRIBUTION="macos", CERTIFICATE="QQ==", INSTALLER_CERTIFICATE="Qg==", CERTIFICATE_PASSWORD="test",
+                       BUNDLE_ID="test", PROFILE=base64.b64encode(plistlib.dumps(profile)).decode())
+            result = subprocess.run(["/bin/sh", action / "import.sh"], env=env, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Missing Mac Installer Distribution identity", result.stderr)
+            self.assertFalse(list(root.glob("apple-signing.*")))
+            self.assertFalse((root / "output").exists())
+
+    def test_store_imports_are_scoped_to_the_packaging_job(self):
+        for platform in ("ios", "macos"):
+            source = (ROOT / f".github/workflows/wc_{platform}_app_store.yml").read_text()
+            with self.subTest(platform=platform):
+                self.assertNotIn("Apple-Actions/import-codesign-certs", source)
+                self.assertIn("uses: $/.github/actions/apple-signing", source)
+                self.assertIn(f"distribution: {platform}", source)
+                self.assertIn("MACOS_SIGNING_KEYCHAIN: ${{ steps.signing.outputs.keychain }}", source)
+                self.assertNotIn("${HOME}/Library", source)
+                self.assertIn("uses: $/.github/actions/apple-signing/cleanup", source.split("if: always()")[-1])
+                if platform == "macos":
+                    self.assertIn('productsign --keychain "$MACOS_SIGNING_KEYCHAIN"', source)
+                else:
+                    self.assertIn('OTHER_CODE_SIGN_FLAGS', source)
+
     def test_profile_and_signed_app_must_match_the_registered_identifier(self):
-        self.assertIn('test "${profile_identifier}" = "${team_id}.${BUNDLE_ID}"', self.workflow)
+        profile = (ROOT / ".github/actions/apple-signing/store-profile.sh").read_text()
+        self.assertIn('test "$profile_identifier" = "$team_id.$BUNDLE_ID"', profile)
         self.assertIn('test "${signed_identifier}" = "${TEAM_ID}.${BUNDLE_ID}"', self.workflow)
         self.assertIn('test "$(/usr/libexec/PlistBuddy -c \'Print :CFBundleIdentifier\' "${plist}")" = "${BUNDLE_ID}"', self.workflow)
 

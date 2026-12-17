@@ -71,56 +71,21 @@ jobs:
         with:
           version: ${{ inputs.version || 'invalid' }}
 
-      - name: "🔐 Import Distribution Certificate"
-        uses: Apple-Actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466 # v7.0.0
-        with:
-          keychain: ${{ runner.temp }}/ios-app-store-${{ github.run_id }}
-          create-keychain: true
-          p12-file-base64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
-          p12-password: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
-
-      - name: "🔐 Setup Store Profile"
+      - name: Prepare Store signing
         id: signing
-        shell: sh
+        uses: $/.github/actions/apple-signing
+        with:
+          distribution: ios
         env:
-          PROFILE: ${{ secrets.IOS_APP_STORE_PROFILE }}
           BUNDLE_ID: ${{ inputs.bundle_id }}
-        run: |
-          set -eu
-          credentials_dir=$(mktemp -d "${RUNNER_TEMP}/ios-app-store.XXXXXX")
-          profile_path="${credentials_dir}/profile.mobileprovision"
-          profile_plist="${credentials_dir}/profile.plist"
-          keychain="${RUNNER_TEMP}/ios-app-store-${GITHUB_RUN_ID}.keychain"
-          trap 'rm -rf "${credentials_dir}"' EXIT HUP INT TERM
-
-          printf '%s' "${PROFILE}" | base64 -D > "${profile_path}"
-          security cms -D -i "${profile_path}" > "${profile_plist}"
-          team_id=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "${profile_plist}")
-          profile_name=$(/usr/libexec/PlistBuddy -c 'Print :Name' "${profile_plist}")
-          profile_uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "${profile_plist}")
-          profile_identifier=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "${profile_plist}")
-          test "${profile_identifier}" = "${team_id}.${BUNDLE_ID}"
-
-          identity=$(security find-identity -v -p codesigning "${keychain}" | sed -n 's/.*"\(Apple Distribution:.*\)"/\1/p' | sed -n '1p')
-          test -n "${identity}"
-
-          installed_profile_dir="${HOME}/Library/MobileDevice/Provisioning Profiles"
-          mkdir -p "${installed_profile_dir}"
-          installed_profile="${installed_profile_dir}/${profile_uuid}.mobileprovision"
-          cp "${profile_path}" "${installed_profile}"
-          {
-            printf 'identity=%s\n' "${identity}"
-            printf 'profile_name=%s\n' "${profile_name}"
-            printf 'profile_path=%s\n' "${installed_profile}"
-            printf 'profile_uuid=%s\n' "${profile_uuid}"
-            printf 'team_id=%s\n' "${team_id}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'distribution_identity=present\n'
-          printf 'profile=valid\n'
+          CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_APP_STORE_PROFILE }}
 
       - name: "📦 Build Store App [${{ steps.version.outputs.version }}]"
         shell: sh
         env:
+          MACOS_SIGNING_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
           APP_STORE_BUILD: '1'
           APP_STORE_BUNDLE_ID: ${{ inputs.bundle_id }}
           APP_STORE_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
@@ -132,6 +97,8 @@ jobs:
           IOS_APP_STORE_PROFILE_UUID: ${{ steps.signing.outputs.profile_uuid }}
         run: |
           set -eu
+          export CFFIXED_USER_HOME="${MACOS_SIGNING_KEYCHAIN%/*}"
+          export OTHER_CODE_SIGN_FLAGS="--keychain \"$MACOS_SIGNING_KEYCHAIN\""
           test -x scripts/package-ios-app-store.sh
           sh scripts/package-ios-app-store.sh "${APP_STORE_MARKETING_VERSION}" "${APP_STORE_BUILD_NUMBER}"
 
@@ -199,12 +166,7 @@ jobs:
           path: dist/app-store/${{ inputs.app_name }}.ipa
 
       - name: "🧹 Clean Store Signing"
-        if: always()
-        shell: sh
-        env:
-          PROFILE_PATH: ${{ steps.signing.outputs.profile_path }}
-        run: |
-          set -eu
-          if [ -n "${PROFILE_PATH}" ]; then
-            rm -f "${PROFILE_PATH}"
-          fi
+        if: always() && steps.signing.outputs.keychain != ''
+        uses: $/.github/actions/apple-signing/cleanup
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}

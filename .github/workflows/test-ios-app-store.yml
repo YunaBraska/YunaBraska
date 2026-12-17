@@ -5,6 +5,9 @@ on:
     paths:
       - .github/workflows/wc_apple_testflight.yml
       - .github/workflows/wc_ios_app_store.yml
+      - .github/workflows/wc_macos_app_store.yml
+      - .github/actions/apple-signing/**
+      - MACOS_APP_STORE.md
       - .github/workflows/wc_macos_app_store_upload.yml
       - .github/workflows/test-ios-app-store.yml
       - .github/actions/apple-toolchain/**
@@ -26,6 +29,49 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/apple-toolchain
+      - name: Test private keychains with disposable certificates
+        if: runner.environment == 'github-hosted' && github.event_name == 'pull_request' && github.server_url == 'https://github.com'
+        shell: sh
+        run: |
+          set -eu
+          umask 077
+          action=.github/actions/apple-signing
+          default=$(security default-keychain -d user)
+          search=$(security list-keychains -d user)
+          unchanged() {
+            test "$default" = "$(security default-keychain -d user)"
+            test "$search" = "$(security list-keychains -d user)"
+          }
+          CERTIFICATE_PASSWORD=$(uuidgen)
+          export CERTIFICATE_PASSWORD PARTITIONS=apple-tool:,apple:,codesign: KEYCHAIN_TIMEOUT=60
+          for DISTRIBUTION in ios macos; do
+            export DISTRIBUTION
+            work=$(mktemp -d "${RUNNER_TEMP%/}/apple-signing.XXXXXX")
+            export KEYCHAIN="$work/signing.keychain-db"
+            trap 'sh "$action/cleanup/clean.sh"' EXIT
+            certificate() {
+              /usr/bin/openssl req -new -newkey rsa:2048 -nodes -x509 -days 1 -subj "/CN=$1" \
+                -keyout "$work/key" -out "$work/cert" 2>/dev/null
+              /usr/bin/openssl pkcs12 -export -in "$work/cert" -inkey "$work/key" \
+                -passout env:CERTIFICATE_PASSWORD -out "$work/test.p12"
+              base64 < "$work/test.p12"
+            }
+            CERTIFICATE=$(certificate Application)
+            export CERTIFICATE
+            if [ "$DISTRIBUTION" = macos ]; then
+              INSTALLER_CERTIFICATE=$(certificate Installer)
+              export INSTALLER_CERTIFICATE
+            fi
+            sh "$action/keychain.sh" "$KEYCHAIN"
+            test ! -f "$work/cert.p12"
+            security find-certificate -c Application "$KEYCHAIN" >/dev/null
+            if [ "$DISTRIBUTION" = macos ]; then security find-certificate -c Installer "$KEYCHAIN" >/dev/null; fi
+            unchanged
+            sh "$action/cleanup/clean.sh"
+            trap - EXIT
+            test ! -e "$work"
+            unchanged
+          done
       - id: date
         uses: ./.github/actions/app-version
       - uses: ./.github/actions/app-version

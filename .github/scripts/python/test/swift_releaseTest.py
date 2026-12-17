@@ -17,23 +17,24 @@ class SigningScopeTest(unittest.TestCase):
         for workflow in ("wc_cpp_macos_build", "wc_swift_build_common", "wc_dotnet_build_native"):
             with self.subTest(workflow=workflow):
                 source = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text()
-                self.assertIn("uses: $/.github/actions/developer-id", source)
+                self.assertIn("uses: $/.github/actions/apple-signing", source)
                 self.assertIn("MACOS_SIGNING_KEYCHAIN", source)
-                self.assertIn("security delete-keychain", source.split("if: always()")[-1])
+                self.assertIn("uses: $/.github/actions/apple-signing/cleanup", source.split("if: always()")[-1])
                 self.assertNotIn("security create-keychain", source)
                 self.assertNotIn("security default-keychain", source)
                 self.assertNotIn("security list-keychains", source)
 
     def test_unsigned_and_incomplete_credentials_never_touch_the_keychain(self):
-        action = (ROOT / ".github/actions/developer-id/action.yml").read_text()
-        body = textwrap.dedent(action.split("      run: |\n", 1)[1])
+        directory = ROOT / ".github/actions/apple-signing"
+        body = (directory / "import.sh").read_text()
+        action = "\n".join(p.read_text() for p in directory.rglob("*.sh"))
         self.assertNotIn("security default-keychain", action)
         self.assertNotIn("security list-keychains", action)
         for credentials, valid in [({}, True), ({"REQUIRE_NOTARY": "true"}, False), ({"CERTIFICATE": "partial"}, False),
                                    ({"NOTARY_KEY_ID": "id"}, False), ({"CERTIFICATE_PASSWORD": "partial"}, False)]:
             with self.subTest(credentials=credentials), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / "output"
-                env = dict(PATH=directory, RUNNER_TEMP=directory, GITHUB_OUTPUT=str(output), REQUIRE_NOTARY="false",
+                env = dict(PATH=directory, RUNNER_TEMP=directory, GITHUB_OUTPUT=str(output), REQUIRE_NOTARY="false", DISTRIBUTION="developer-id",
                            CERTIFICATE="", CERTIFICATE_PASSWORD="", NOTARY_KEY="", NOTARY_KEY_ID="", NOTARY_ISSUER="")
                 result = subprocess.run(["/bin/sh", "-ec", body], env=env | credentials, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0 if valid else 1, result.stderr)
@@ -41,7 +42,7 @@ class SigningScopeTest(unittest.TestCase):
                     self.assertIn("identity=-", output.read_text().splitlines())
                 else:
                     self.assertFalse(output.exists())
-                    self.assertIn("Developer ID", result.stderr)
+                    self.assertTrue(result.stderr.startswith("Developer ID"), result.stderr)
 
 
 REVISION = "a" * 40

@@ -88,9 +88,8 @@ jobs:
       - uses: $/.github/actions/apple-toolchain
       - name: "🔐 Prepare Signing"
         id: signing
-        uses: $/.github/actions/developer-id
+        uses: $/.github/actions/apple-signing
         env:
-          KEYCHAIN_NAME: native-build
           KEYCHAIN_TIMEOUT: '7200'
           PARTITIONS: 'apple-tool:,apple:'
           REQUIRE_NOTARY: 'false'
@@ -193,9 +192,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: "🧹 Clean Signing"
-        if: always()
-        shell: sh
-        run: |
-          if test -f "$RUNNER_TEMP/native-build.keychain-db"; then
-            security delete-keychain "$RUNNER_TEMP/native-build.keychain-db"
-          fi
+        if: always() && steps.signing.outputs.keychain != ''
+        uses: $/.github/actions/apple-signing/cleanup
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}

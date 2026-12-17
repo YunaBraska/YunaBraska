@@ -1,0 +1,14 @@
+name: Clean Apple signing
+description: Delete only the temporary keychain and profiles owned by the job.
+inputs:
+  keychain:
+    description: Keychain path returned by apple-signing, empty for an unsigned job.
+    required: true
+runs:
+  using: composite
+  steps:
+    - if: always()
+      shell: sh
+      env:
+        KEYCHAIN: ${{ inputs.keychain }}
+      run: sh "$GITHUB_ACTION_PATH/clean.sh"

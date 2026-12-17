@@ -114,9 +114,8 @@ jobs:
       - name: "🔐 Setup Signing"
         id: signing
         if: inputs.dry_run == false
-        uses: $/.github/actions/developer-id
+        uses: $/.github/actions/apple-signing
         env:
-          KEYCHAIN_NAME: swift-release
           KEYCHAIN_TIMEOUT: '21600'
           PARTITIONS: 'apple-tool:,apple:'
           REQUIRE_NOTARY: 'true'
@@ -213,10 +212,7 @@ jobs:
           path: dist
 
       - name: "🧹 Clean Signing"
-        if: always()
-        shell: sh
-        run: |
-          set -eu
-          if test -f "$RUNNER_TEMP/swift-release.keychain-db"; then
-            security delete-keychain "$RUNNER_TEMP/swift-release.keychain-db"
-          fi
+        if: always() && steps.signing.outputs.keychain != ''
+        uses: $/.github/actions/apple-signing/cleanup
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}

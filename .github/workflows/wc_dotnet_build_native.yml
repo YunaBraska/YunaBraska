@@ -106,9 +106,8 @@ jobs:
       - name: "🔐 Configure macOS Signing"
         if: matrix.package == 'app-zip' && inputs.notarize_macos && inputs.dry_run == false
         id: signing
-        uses: $/.github/actions/developer-id
+        uses: $/.github/actions/apple-signing
         env:
-          KEYCHAIN_NAME: macos-signing
           KEYCHAIN_TIMEOUT: '21600'
           PARTITIONS: 'apple-tool:,apple:,codesign:'
           REQUIRE_NOTARY: 'true'
@@ -209,12 +208,10 @@ jobs:
           test -n "$(find "${assets_dir}" -maxdepth 1 -type f -print -quit)"
 
       - name: Clean macOS signing credentials
-        if: always() && matrix.package == 'app-zip' && inputs.notarize_macos && inputs.dry_run == false
-        shell: sh
-        run: |
-          if test -f "$RUNNER_TEMP/macos-signing.keychain-db"; then
-            security delete-keychain "$RUNNER_TEMP/macos-signing.keychain-db"
-          fi
+        if: always() && steps.signing.outputs.keychain != ''
+        uses: $/.github/actions/apple-signing/cleanup
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}
 
       - name: "📦 Upload Release Assets"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

@@ -3,7 +3,7 @@ name: 🧪 CI · Swift Release Authentication
 on:
   pull_request:
     paths:
-      - .github/actions/developer-id/**
+      - .github/actions/apple-signing/**
       - .github/workflows/wc_cpp_macos_build.yml
       - .github/workflows/wc_dotnet_build_native.yml
       - .github/actions/app-version/**
@@ -36,7 +36,7 @@ jobs:
         with:
           persist-credentials: false
       - id: unsigned
-        uses: ./.github/actions/developer-id
+        uses: $/.github/actions/apple-signing
         env:
           REQUIRE_NOTARY: 'false'
           CERTIFICATE: ''
