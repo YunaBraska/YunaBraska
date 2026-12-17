@@ -1,0 +1,39 @@
+name: Prepare Apple signing
+description: Import certificates into a private keychain for this job.
+inputs:
+  distribution:
+    description: developer-id, ios or macos.
+    default: developer-id
+outputs:
+  keychain:
+    description: Private job keychain.
+    value: ${{ steps.setup.outputs.keychain }}
+  identity:
+    description: Application signing identity, or a dash for unsigned builds.
+    value: ${{ steps.setup.outputs.identity }}
+  installer_identity:
+    description: Mac App Store installer identity.
+    value: ${{ steps.setup.outputs.installer_identity }}
+  notary_profile:
+    description: Developer ID notarization profile.
+    value: ${{ steps.setup.outputs.notary_profile }}
+  team_id:
+    description: Store profile team.
+    value: ${{ steps.setup.outputs.team_id }}
+  profile_name:
+    description: Store profile name.
+    value: ${{ steps.setup.outputs.profile_name }}
+  profile_uuid:
+    description: Store profile UUID.
+    value: ${{ steps.setup.outputs.profile_uuid }}
+  profile_path:
+    description: Temporary provisioning profile.
+    value: ${{ steps.setup.outputs.profile_path }}
+runs:
+  using: composite
+  steps:
+    - id: setup
+      shell: sh
+      env:
+        DISTRIBUTION: ${{ inputs.distribution }}
+      run: sh "$GITHUB_ACTION_PATH/import.sh"

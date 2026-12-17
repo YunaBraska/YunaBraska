@@ -33,6 +33,8 @@ The shared workflow provides `APP_STORE_BUILD=1`, `APP_STORE_BUNDLE_ID`, `APP_ST
 dist/app-store/<App>.ipa
 ```
 
+The shared `apple-signing` action imports the distribution certificate into a private keychain. The packaging step points Xcode's preferences home at the job directory containing the profile. Preserve `OTHER_CODE_SIGN_FLAGS` when generating an Xcode project. For direct signing, pass `--keychain "$MACOS_SIGNING_KEYCHAIN"` to `codesign`. Check this in the adapter before updating the workflow reference. Cleanup removes the job keychain and profile.
+
 Product code owns its toolchain, app resources, runtime tests and platform-specific entitlements. The reusable workflow owns certificate import, profile matching, final IPA validation, artifact retention and upload compatibility. Product adapters must compile donation links out when `APP_STORE_BUILD=1`. The shared validation rejects IPAs containing donation links to GitHub Sponsors, Buy Me a Coffee, Ko-fi, or Liberapay. Direct distributions may retain them.
 
 The device build uses the newest stable Xcode installed on GitHub's standard `xcode-27` runner, not the runner's default Xcode. It records the active SDK and checks the IPA's SDK is at least 27, ahead of [Apple's April 2027 requirement](https://developer.apple.com/app-store/submitting/). The SDK floor does not raise an app's deployment target.

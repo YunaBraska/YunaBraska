@@ -5,7 +5,7 @@ The direct and Store channels are separate. Direct releases remain Developer ID 
 ```mermaid
 flowchart LR
   R[Stable release version] --> V[Store version and GitHub run build number]
-  V --> S[Apple certificate action and profile]
+  V --> S[Job keychain and profile]
   S --> A[Repository adapter builds signed app]
   A --> P[Shared package build and signing]
   P --> C[Check sandbox, identity, no Sparkle, package signature]
@@ -34,6 +34,7 @@ The adapter receives these environment values:
 | `APP_STORE_BUILD_NUMBER` | GitHub run ID. It always increases without a manual counter. |
 | `APP_STORE_BUILD` | `1` for every Store package. Product adapters pass it into their build so Store-only source conditions can remove disallowed features. |
 | `APP_STORE_TEAM_ID` | Team from the selected provisioning profile. |
+| `MACOS_SIGNING_KEYCHAIN` | Private job keychain. Pass `--keychain "$MACOS_SIGNING_KEYCHAIN"` to each signing command. |
 | `MACOS_APP_STORE_APPLICATION_IDENTITY` | Imported Mac App Distribution identity. |
 | `MACOS_APP_STORE_PROFILE_NAME` | Imported profile name. |
 | `MACOS_APP_STORE_PROFILE_PATH` | Imported profile path. |
@@ -57,7 +58,7 @@ Every participating repository needs these Base64 values. They are Store-specifi
 | `MACOS_APP_STORE_CERTIFICATE_PASSWORD` | Shared PKCS#12 password for both Store certificates. |
 | `MACOS_APP_STORE_PROFILE` | Provisioning profile for that product's Store identifier. |
 
-Never commit certificates, profiles, passwords, signing identities, or API keys. The pinned Apple certificate action imports both P12 files into one temporary keychain, keeps the runner trust chain available to Apple signing tools, and removes that keychain after the job. Do not replace this with custom `security` setup unless the action cannot support a required Apple tool.
+Never commit certificates, profiles, passwords, signing identities, or API keys. The shared `apple-signing` action imports the app and installer certificates into one private keychain. The workflow passes that keychain to `productsign`. The app adapter must pass it to `codesign` too, including nested frameworks. Update the adapter before updating its workflow reference. Cleanup removes the job keychain and profile without replacing the user's keychain search list.
 
 The upload workflow reuses the existing notarization API key. It is already an App Store Connect Team API key and is authorized for both notarization and Store uploads. Do not create duplicate upload-only secrets.
 

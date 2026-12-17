@@ -114,54 +114,32 @@ jobs:
       - name: "🔐 Setup Signing"
         id: signing
         if: inputs.dry_run == false
+        uses: $/.github/actions/apple-signing
+        env:
+          KEYCHAIN_TIMEOUT: '21600'
+          PARTITIONS: 'apple-tool:,apple:'
+          REQUIRE_NOTARY: 'true'
+          NOTARY_PROFILE: yuna-notary
+          CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+
+      - name: Check update signing keys
+        if: inputs.dry_run == false
         shell: sh
         env:
-          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
-          MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
           MACOS_UPDATE_PRIVATE_KEY: ${{ secrets.MACOS_UPDATE_PRIVATE_KEY }}
-          MACOS_UPDATE_PUBLIC_KEY: ${{ inputs.dry_run == false && inputs.macos_update_public_key || '' }}
+          MACOS_UPDATE_PUBLIC_KEY: ${{ inputs.macos_update_public_key }}
         run: |
           set -eu
-          identity='-'
-          notary_profile=''
-
-          if [ -n "${MACOS_SIGNING_CERTIFICATE}" ] || [ -n "${MACOS_SIGNING_CERTIFICATE_PASSWORD}" ]; then
-            test -n "${MACOS_SIGNING_CERTIFICATE}"
-            test -n "${MACOS_SIGNING_CERTIFICATE_PASSWORD}"
-            keychain="${RUNNER_TEMP}/swift-release.keychain-db"
-            certificate="${RUNNER_TEMP}/swift-release.p12"
-            keychain_password=$(uuidgen)
-            printf '%s' "${MACOS_SIGNING_CERTIFICATE}" | base64 -D > "${certificate}"
-            security create-keychain -p "${keychain_password}" "${keychain}"
-            security set-keychain-settings -lut 21600 "${keychain}"
-            security unlock-keychain -p "${keychain_password}" "${keychain}"
-            security default-keychain -d user -s "${keychain}"
-            security import "${certificate}" -k "${keychain}" -P "${MACOS_SIGNING_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign
-            security set-key-partition-list -S apple-tool:,apple: -s -k "${keychain_password}" "${keychain}"
-            identity=$(security find-identity -v -p codesigning "${keychain}" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | sed -n '1p')
-            test -n "${identity}"
-
-            if [ -n "${MACOS_NOTARY_KEY}" ] || [ -n "${MACOS_NOTARY_KEY_ID}" ] || [ -n "${MACOS_NOTARY_ISSUER_ID}" ]; then
-              test -n "${MACOS_NOTARY_KEY}"
-              test -n "${MACOS_NOTARY_KEY_ID}"
-              test -n "${MACOS_NOTARY_ISSUER_ID}"
-              notary_key="${RUNNER_TEMP}/swift-release-notary.p8"
-              printf '%s' "${MACOS_NOTARY_KEY}" > "${notary_key}"
-              xcrun notarytool store-credentials yuna-notary --key "${notary_key}" --key-id "${MACOS_NOTARY_KEY_ID}" --issuer "${MACOS_NOTARY_ISSUER_ID}"
-              notary_profile='yuna-notary'
-            fi
-          elif [ -n "${MACOS_NOTARY_KEY}" ] || [ -n "${MACOS_NOTARY_KEY_ID}" ] || [ -n "${MACOS_NOTARY_ISSUER_ID}" ]; then
-            echo 'Notarization requires a Developer ID certificate.' >&2
-            exit 1
-          fi
-
+          umask 077
           if [ -n "${MACOS_UPDATE_PUBLIC_KEY}" ] || [ -n "${MACOS_UPDATE_PRIVATE_KEY}" ]; then
             test -n "${MACOS_UPDATE_PUBLIC_KEY}"
             test -n "${MACOS_UPDATE_PRIVATE_KEY}"
             update_key="${RUNNER_TEMP}/swift-update-key.der"
+            trap 'rm -f "$update_key"' EXIT
             {
               printf '\060\056\002\001\000\060\005\006\003\053\145\160\004\042\004\040'
               printf '%s' "${MACOS_UPDATE_PRIVATE_KEY}" | base64 -D
@@ -169,26 +147,6 @@ jobs:
             test "$(wc -c < "${update_key}" | tr -d ' ')" = 48
             derived_update_public_key=$(openssl pkey -inform DER -in "${update_key}" -pubout -outform DER | tail -c 32 | base64)
             test "${derived_update_public_key}" = "${MACOS_UPDATE_PUBLIC_KEY}"
-          fi
-
-          {
-            printf 'identity=%s\n' "${identity}"
-            printf 'notary_profile=%s\n' "${notary_profile}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'identity=%s\n' "${identity}"
-          printf 'notary_profile=%s\n' "${notary_profile:-none}"
-
-      - name: "🔐 Require Release Signing"
-        if: inputs.dry_run == false
-        shell: sh
-        env:
-          SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
-          NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
-        run: |
-          set -eu
-          if [ -z "${SIGNING_IDENTITY}" ] || [ "${SIGNING_IDENTITY}" = '-' ] || [ -z "${NOTARY_PROFILE}" ]; then
-            echo 'A Developer ID certificate and notarization credentials are required for a release.' >&2
-            exit 1
           fi
 
       - name: "🧪 Test"
@@ -203,6 +161,7 @@ jobs:
         shell: sh
         env:
           MACOS_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
+          MACOS_SIGNING_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
           MACOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
           MACOS_UPDATE_PRIVATE_KEY: ${{ inputs.dry_run == false && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
           MACOS_UPDATE_PUBLIC_KEY: ${{ inputs.dry_run == false && inputs.macos_update_public_key || '' }}
@@ -253,9 +212,7 @@ jobs:
           path: dist
 
       - name: "🧹 Clean Signing"
-        if: always()
-        shell: sh
-        run: |
-          set -eu
-          rm -f "${RUNNER_TEMP}/swift-release.p12" "${RUNNER_TEMP}/swift-release-notary.p8" "${RUNNER_TEMP}/swift-update-key.der"
-          security delete-keychain "${RUNNER_TEMP}/swift-release.keychain-db" >/dev/null 2>&1 || true
+        if: always() && steps.signing.outputs.keychain != ''
+        uses: $/.github/actions/apple-signing/cleanup
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}

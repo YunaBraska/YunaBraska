@@ -88,55 +88,27 @@ jobs:
       - uses: $/.github/actions/apple-toolchain
       - name: "🔐 Prepare Signing"
         id: signing
-        shell: sh
+        uses: $/.github/actions/apple-signing
         env:
+          KEYCHAIN_TIMEOUT: '7200'
+          PARTITIONS: 'apple-tool:,apple:'
+          REQUIRE_NOTARY: 'false'
+          NOTARY_PROFILE: native-build
           CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
           NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-          SIGN_UPDATES: ${{ inputs.sign_updates }}
+      - name: Check update signing keys
+        if: inputs.sign_updates
+        shell: sh
+        env:
           UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
         run: |
-          set -eu
-          identity=-
-          profile=''
-          umask 077
-          keychain="$RUNNER_TEMP/native-build.keychain-db"
-          password=$(uuidgen)
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 7200 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security default-keychain -s "$keychain"
-          security list-keychains -d user -s "$keychain"
-          if test -n "$CERTIFICATE$CERTIFICATE_PASSWORD"; then
-            if test -z "$CERTIFICATE" || test -z "$CERTIFICATE_PASSWORD"; then
-              printf 'Set both the macOS signing certificate and its password.\n' >&2; exit 1
-            fi
-            printf '%s' "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/native-build.p12"
-            security import "$RUNNER_TEMP/native-build.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-            security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
-            identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | sed -n '1p')
-            test -n "$identity" || { printf 'Certificate has no Developer ID Application identity.\n' >&2; exit 1; }
-          fi
-          if test -n "$NOTARY_KEY$NOTARY_KEY_ID$NOTARY_ISSUER"; then
-            if test "$identity" = - || test -z "$NOTARY_KEY" || test -z "$NOTARY_KEY_ID" || test -z "$NOTARY_ISSUER"; then
-              printf 'Notarization needs a Developer ID certificate and all three notary credentials.\n' >&2; exit 1
-            fi
-            printf '%s' "$NOTARY_KEY" > "$RUNNER_TEMP/native-build.p8"
-            xcrun notarytool store-credentials native-build --keychain "$keychain" \
-              --key "$RUNNER_TEMP/native-build.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
-            profile=native-build
-          fi
-          if test "$SIGN_UPDATES" = true; then
-            test -n "$UPDATE_PUBLIC_KEY" && test -n "$UPDATE_PRIVATE_KEY" || {
-              printf 'Update signing needs both the public and private key.\n' >&2; exit 1;
-            }
-          fi
-          {
-            printf 'identity=%s\n' "$identity"
-            printf 'notary_profile=%s\n' "$profile"
-          } >> "$GITHUB_OUTPUT"
+          test -n "$UPDATE_PUBLIC_KEY" && test -n "$UPDATE_PRIVATE_KEY" || {
+            echo 'Update signing needs both the public and private key.' >&2
+            exit 1
+          }
       - name: "🧾 Read Toolchain"
         id: toolchain
         env:
@@ -195,6 +167,7 @@ jobs:
       - name: "📦 Package and Sign"
         shell: bash
         env:
+          MACOS_SIGNING_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
           MACOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
           MACOS_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
           SIGN_UPDATES: ${{ inputs.sign_updates }}
@@ -219,10 +192,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: "🧹 Clean Signing"
-        if: always()
-        shell: sh
-        run: |
-          rm -f "$RUNNER_TEMP/native-build.p12" "$RUNNER_TEMP/native-build.p8"
-          if test -f "$RUNNER_TEMP/native-build.keychain-db"; then
-            security delete-keychain "$RUNNER_TEMP/native-build.keychain-db"
-          fi
+        if: always() && steps.signing.outputs.keychain != ''
+        uses: $/.github/actions/apple-signing/cleanup
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}
