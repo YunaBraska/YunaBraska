@@ -146,6 +146,9 @@ esac
             with self.subTest(worker=name):
                 label = f'["{runner}", "macos-15-intel"]' if name == "cpp_macos_build" else f"runs-on: {runner}\n"
                 self.assertIn(label, workflow)
+                if name == "cpp_macos_build":
+                    self.assertIn("runs-on: ${{ matrix.runner }}", workflow)
+                    self.assertIn("name: \"🍎 ${{ startsWith(matrix.runner, 'xcode-') && 'macos-latest' || matrix.runner }}\"", workflow)
                 self.assertIn("uses: $/.github/actions/apple-toolchain", workflow)
                 self.assertNotIn("/Applications/Xcode_", workflow)
                 if name not in ("cpp_macos_build", "macos_app_store_upload"):

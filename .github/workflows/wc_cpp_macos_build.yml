@@ -63,7 +63,8 @@ permissions:
 
 jobs:
   build:
-    name: "🍎 ${{ matrix.runner }}"
+    # Keep the protected ARM check stable when maintenance advances the Xcode image.
+    name: "🍎 ${{ startsWith(matrix.runner, 'xcode-') && 'macos-latest' || matrix.runner }}"
     runs-on: ${{ matrix.runner }}
     # Intel cold build: 85 min, tests: 22 min, packaging: 4 min.
     # Reserve the remaining time for setup, caches and runner variation.
