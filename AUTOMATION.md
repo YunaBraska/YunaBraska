@@ -47,6 +47,12 @@ against the candidate reusable workflows. An incompatible update stays local. Up
 use a normal push. The merge gate uses the latest PR-build result for that
 exact head and respects the app's branch rules without an administrator override.
 
+For shared Apple jobs, weekly maintenance compares [Apple releases](https://developer.apple.com/news/releases/rss/)
+with [GitHub runner images](https://github.com/actions/runner-images). A new `xcode-N` label
+needs a matching stable build on that image. A dry run shows the proposed diff.
+Otherwise maintenance opens a draft for review. The automatic merge queue ignores it.
+Missing evidence keeps the current runner. The Intel build stays separate.
+
 Java releases have one versioning contract. Normal projects use the UTC date and
 NATS uses its declared upstream release. The shared Java workflow defaults to a
 snapshot. Only the standard `release.yml` passes `stable_release: true`. The

@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.request import urlopen
+import xml.etree.ElementTree as ET
 
 
 def version(value):
@@ -38,6 +40,39 @@ def asset(release, name):
     return item["digest"].split(":")[1]
 
 
+def xcode_runner(titles, inventory):
+    labels = set(re.findall(r"`xcode-([1-9][0-9]*)`", inventory("README.md")))
+    builds = {}
+    for title in titles:
+        match = re.fullmatch(r"Xcode ([1-9][0-9]*)(?:\.[0-9]+)* \(([A-Za-z0-9]+)\)", title.strip())
+        if match and match[1] in labels:
+            builds.setdefault(match[1], set()).add(match[2])
+    for major in sorted(builds, key=int, reverse=True):
+        image = inventory(f"images/macos/xcode-{major}-arm64-Readme.md")
+        for row in image.splitlines():
+            fields = row.split("|")
+            if len(fields) >= 5 and fields[2].strip() in builds[major] and "/Applications/Xcode" in fields[3]:
+                return major
+    return None
+
+
+def resolve_xcode():
+    def inventory(path):
+        with urlopen("https://raw.githubusercontent.com/actions/runner-images/main/" + path, timeout=15) as page:
+            return page.read().decode()
+
+    try:
+        with urlopen("https://developer.apple.com/news/releases/rss/", timeout=15) as feed:
+            releases = ET.parse(feed).iterfind("channel/item/title")
+        major = xcode_runner((item.text or "" for item in releases), inventory)
+        if major:
+            return {"xcode": {"version": major}}
+    except (OSError, ET.ParseError, LookupError, ValueError) as error:
+        print(error, file=sys.stderr)
+    print("::warning::No confirmed Xcode runner. Keeping existing labels.", file=sys.stderr)
+    return {}
+
+
 def resolve():
     # Keep ABI-compatible release trains. Never take prereleases or resolve at build time.
     sparkle = github("sparkle-project/Sparkle/releases/latest")
@@ -57,6 +92,7 @@ def resolve():
         "ffmpeg": {"version": ff, "sha256": digest(f"https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n{ff}.tar.gz"),
                    "xz": digest(f"https://ffmpeg.org/releases/ffmpeg-{ff}.tar.xz")},
         "qt": {"version": qt},
+        **resolve_xcode(),
     }
 
 
@@ -92,6 +128,19 @@ def apply(repo, catalog):
             for before, after in changes.items():
                 data = re.sub(r"(?<!\d)" + re.escape(before) + r"(?!\d)", after, data)
             files[path] = data
+
+    if repo == "YunaBraska/YunaBraska" and "xcode" in catalog:
+        major = catalog["xcode"]["version"]
+        if not re.fullmatch(r"[1-9][0-9]*", major):
+            raise ValueError("Invalid Xcode runner major")
+        for workflow in Path(".github/workflows").glob("*.yml"):
+            name = str(workflow)
+            source = read(name)
+            if ".github/actions/apple-toolchain" not in source:
+                continue
+            # Only direct runner labels and the first (Arm) entry in the C++ runner default.
+            labels = r"""(?m)^(    runs-on: xcode-|        default: '\["xcode-)([0-9]+)(?=$|",)"""
+            files[name] = re.sub(labels, lambda m: m[1] + str(max(int(major), int(m[2]))), source)
 
     if repo in ("YunaBraska/pearch_ha", "YunaBraska/Sentrio", "YunaBraska/issuelight"):
         xcode = repo == "YunaBraska/issuelight"

@@ -2,11 +2,17 @@ import os
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "reconcile-workflow-base.py"
+
+
+def maintenance_step(marker):
+    workflow = SCRIPT.parents[1] / "workflows/weekly-maintenance.yml"
+    select = ('steps = YAML.load_file(ARGV[0])["jobs"]["maintenance"]["steps"]; '
+              'print steps.find { |step| step["run"].to_s.include?(ARGV[1]) }.fetch("run")')
+    return subprocess.check_output(["ruby", "-ryaml", "-e", select, workflow, marker], text=True)
 
 
 class WorkflowBaseTest(unittest.TestCase):
@@ -33,6 +39,20 @@ class WorkflowBaseTest(unittest.TestCase):
 
     def reconcile(self):
         return subprocess.run([sys.executable, SCRIPT, "main"], cwd=self.repo, capture_output=True)
+
+    def test_xcode_dry_run_shows_the_proposed_label_without_publishing(self):
+        target = self.repo / ".github/scripts"
+        target.mkdir()
+        (target / "app-dependencies.py").write_bytes(SCRIPT.with_name("app-dependencies.py").read_bytes())
+        self.path.write_text("jobs:\n  build:\n    runs-on: xcode-27\n    steps:\n      - uses: ./.github/actions/apple-toolchain\n")
+        self.git("commit", "-qam", "existing runner")
+        before = self.git("rev-parse", "HEAD")
+        result = subprocess.run(["sh", "-ec", maintenance_step("gh pr create --draft")], cwd=self.repo,
+                                env={"PATH": os.environ["PATH"], "DRY_RUN": "true", "GITHUB_REPOSITORY": "YunaBraska/YunaBraska",
+                                     "APP_VERSIONS": '{"xcode":{"version":"28"}}'},
+                                text=True, capture_output=True, check=True)
+        self.assertIn("+    runs-on: xcode-28", result.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
 
     def test_pins_conflict_keeps_latest_caller_settings_without_rewriting_history(self):
         self.commit("b", "old")
@@ -88,8 +108,7 @@ class WeeklyMergeTest(unittest.TestCase):
             self.assertNotEqual(validate(accepts_store + "    secrets:\n      SIGNING: {required: true}\n").returncode, 0)
 
     def test_only_a_green_current_head_can_merge_and_missing_checks_use_normal_dispatch(self):
-        workflow = (SCRIPT.parents[1] / "workflows/weekly-maintenance.yml").read_text()
-        step = textwrap.dedent(workflow.split("        run: |\n", 1)[1])
+        step = maintenance_step("merge_ready_prs()")
         merge = step[step.index("merge_ready_prs()"):step.index('\nsync_shared_workflow_refs "${GITHUB_SHA}"')]
         fake_gh = """#!/bin/sh
 set -eu

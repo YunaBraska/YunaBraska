@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -70,3 +71,45 @@ class MaintenanceTest(unittest.TestCase):
         self.assertNotEqual(0, self.apply().returncode)
         self.assertIn("2.9.9", target.read_text())
         self.assertIn("2.9.9", self.lock.read_text())
+
+    def test_only_apple_releases_present_on_a_listed_github_image_qualify(self):
+        images = {
+            "README.md": "`xcode-27` or `xcode-27-xlarge` and `xcode-28`",
+            "images/macos/xcode-27-arm64-Readme.md": "| 27.3 | 27C47 | /Applications/Xcode_27.3.app |",
+            "images/macos/xcode-28-arm64-Readme.md": "| 28 RC | 28A12 | /Applications/Xcode_28.app |",
+        }
+        select = runpy.run_path(str(SCRIPT))["xcode_runner"]
+        titles = ["Xcode 27.3 (27C47)", "Xcode 28 beta (28A12)", "Xcode 28 (28A13)", "Xcode 29 (29A10)"]
+        self.assertEqual(select(titles, images.__getitem__), "27")
+        titles.append("Xcode 28 (28A12)")
+        self.assertEqual(select(titles, images.__getitem__), "28")
+        self.assertIsNone(select([], images.__getitem__))
+        self.assertIsNone(select(titles, lambda path: "unavailable"))
+
+    def test_maintenance_moves_all_shared_apple_jobs_together_only_on_upgrade(self):
+        workflows = self.root / ".github/workflows"
+        workflows.mkdir(parents=True)
+        for path in (SCRIPT.parents[1] / "workflows").glob("*.yml"):
+            if ".github/actions/apple-toolchain" in path.read_text():
+                (workflows / path.name).write_text(path.read_text())
+        old = (workflows / "test-ios-app-store.yml").read_text().split("runs-on: xcode-")[1].splitlines()[0]
+        untouched = workflows / "other.yml"
+        untouched.write_text(f"jobs:\n  other:\n    runs-on: xcode-{old}\n")
+        before = {p: p.read_text() for p in workflows.iterdir()}
+
+        def refresh(major):
+            return subprocess.run([sys.executable, "-I", SCRIPT, "apply", "YunaBraska/YunaBraska"],
+                                  input=json.dumps({"xcode": {"version": str(major)}}), cwd=self.root,
+                                  text=True, capture_output=True)
+
+        self.assertNotEqual(refresh("28; invalid").returncode, 0)
+        new = int(old) + 1
+        result = refresh(new)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(set(result.stdout.splitlines()), {str(p.relative_to(self.root)) for p in before if p != untouched})
+        for path, data in before.items():
+            expected = data if path == untouched else data.replace(f"xcode-{old}", f"xcode-{new}")
+            self.assertEqual(expected, path.read_text())
+        for major in [new, old]:
+            repeat = refresh(major)
+            self.assertEqual((repeat.returncode, repeat.stdout), (0, ""))

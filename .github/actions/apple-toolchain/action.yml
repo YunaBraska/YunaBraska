@@ -1,14 +1,15 @@
 name: Apple toolchain
-description: Select the newest stable Xcode on this runner and its bundled Swift.
+description: Select the latest stable Xcode available on this runner and its bundled Swift.
 runs:
   using: composite
   steps:
-    - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-      with:
-        xcode-version: latest-stable
     - shell: sh
       run: |
         set -eu
+        DEVELOPER_DIR=$(/usr/bin/python3 -I "$GITHUB_ACTION_PATH/select-xcode.py" \
+          "$(xcode-select -p)" /Applications/Xcode*.app/Contents/Developer)
+        export DEVELOPER_DIR
+        printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
         xcodebuild -version
         xcrun swift --version
         xcrun --sdk macosx --show-sdk-version
