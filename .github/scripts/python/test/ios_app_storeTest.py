@@ -1,9 +1,9 @@
-import base64
-from tempfile import TemporaryDirectory
-from pathlib import Path
 from datetime import datetime, timezone
-import sys
+from pathlib import Path
+import plistlib
 import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -48,9 +48,9 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "Store profiles require PlistBuddy")
     def test_missing_installer_identity_fails_and_removes_the_job_directory(self):
-        import plistlib
+        import base64
         action = ROOT / ".github/actions/apple-signing"
-        with TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             # Only these utilities and the test security command are reachable.
             for exe in ("bin/sh", "bin/rm", "bin/cat", "usr/bin/awk", "usr/bin/mktemp", "usr/bin/base64", "usr/bin/uuidgen"):

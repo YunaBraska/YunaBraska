@@ -6,16 +6,16 @@ on:
       - .github/workflows/wc_apple_testflight.yml
       - .github/workflows/wc_ios_app_store.yml
       - .github/workflows/wc_macos_app_store.yml
-      - .github/actions/apple-signing/**
-      - MACOS_APP_STORE.md
       - .github/workflows/wc_macos_app_store_upload.yml
       - .github/workflows/test-ios-app-store.yml
       - .github/actions/apple-toolchain/**
+      - .github/actions/apple-signing/**
       - .github/actions/app-version/**
       - .github/actions/check-apple-store/**
       - .github/scripts/python/test/apple_store_policyTest.py
       - .github/scripts/python/test/ios_app_storeTest.py
       - IOS_APP_STORE.md
+      - MACOS_APP_STORE.md
 
 permissions:
   contents: read
