@@ -28,7 +28,7 @@ Every build checks out one commit, resolves one version, tests it, creates a uni
 | Weekly release with source changes | UTC `YYYY.M.D` | Tag, GitHub release, ZIP and DMG. |
 | Manual release | Same; `force` permits unchanged source | Same. |
 
-Release detection ignores documentation, tests, examples, and `.github`. It releases for every other changed tracked file. A snapshot is never a release candidate. The `app-version` action owns the UTC date. The [apple-toolchain action](MACOS_APP_STORE.md#xcode-selection) selects Xcode and its bundled Swift for the job.
+Release detection ignores documentation, tests, examples, and `.github`. It releases for every other changed tracked file. A snapshot is never a release candidate. The `app-version` action owns the UTC date. The `apple-toolchain` action selects the latest stable Xcode installed on the runner and its bundled Swift.
 
 Snapshots never create GitHub tags, GitHub releases, Sparkle feeds, or Homebrew updates. Their snapshot coordinate is reused and the package files are retained as a one-day Actions artifact. An app can opt into a separate [internal TestFlight upload](IOS_APP_STORE.md) after its successful main snapshot. This does not submit a public Store version. For a documentation-only PR, `wc_app_changes.yml` skips the native build job without filtering out the required workflow. Missing comparison data triggers the normal build.
 

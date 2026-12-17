@@ -2,7 +2,7 @@
 
 The iPhone and iPad use one signed IPA. A stable release can upload that IPA for the App Store. Products that opt into TestFlight can also upload a beta after a successful main-branch snapshot. Neither upload submits an app for review.
 
-Use `app-version` to resolve the UTC date once and pass it to both Store packages. Both validate the calendar date before importing certificates. See [Xcode selection](MACOS_APP_STORE.md#xcode-selection) for runner updates and offline builds.
+Use `app-version` to resolve the UTC date once and pass it to both Store packages. Both validate the calendar date before importing certificates. `apple-toolchain` selects the latest stable Xcode on the runner. The iOS SDK minimum still applies.
 
 Keep snapshot builds independent by commit. The shared TestFlight workflow queues up to 100 waiting deliveries per repository so a later build does not replace a waiting one. Builds can finish in a different order than their merges. Check the commit SHA when verifying a delivery.
 

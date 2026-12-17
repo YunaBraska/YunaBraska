@@ -43,7 +43,7 @@ permissions:
 jobs:
   package:
     name: "🛍️ package"
-    runs-on: xcode-27
+    runs-on: macos-latest
     timeout-minutes: 210
     permissions:
       contents: read

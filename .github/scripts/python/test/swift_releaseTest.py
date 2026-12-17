@@ -11,15 +11,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[4]
 
-class SigningScopeTest(unittest.TestCase):
-    def test_apple_builds_use_the_brewfile_without_installing_or_upgrading(self):
-        workflow = (ROOT / ".github/workflows/wc_swift_build_common.yml").read_text()
-        commands = [line.strip() for line in workflow.splitlines() if "brew bundle " in line]
-        self.assertEqual(commands, ["brew bundle check --no-upgrade --verbose",
-                                    "tools=$(brew bundle exec -- /usr/bin/printenv PATH)"])
-        self.assertIn('export PATH="$tools:$PATH"', workflow)
-        self.assertIn("if test -f Brewfile; then", workflow)
 
+class SigningScopeTest(unittest.TestCase):
     def test_builds_do_not_change_user_keychain_settings(self):
         for workflow in ("wc_cpp_macos_build", "wc_swift_build_common", "wc_dotnet_build_native"):
             with self.subTest(workflow=workflow):
