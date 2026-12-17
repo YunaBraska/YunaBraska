@@ -8,6 +8,11 @@ on:
         required: false
         default: ''
         type: string
+      download_cache_key:
+        description: Cache public test files in .cache/test-downloads for this version and UTC day. Empty disables caching.
+        required: false
+        default: ''
+        type: string
       upstream_version:
         description: Upstream version.
         required: false
@@ -209,6 +214,13 @@ jobs:
           if grep -q '<groupId>com.microsoft.playwright</groupId>' pom.xml; then
             ${{ steps.java_info.outputs.cmd }} -B exec:java -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args='install --with-deps'
           fi
+
+      - name: Cache test downloads
+        if: inputs.download_cache_key != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .cache/test-downloads
+          key: test-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.date_info.outputs.date_version }}-${{ inputs.upstream_version }}-${{ inputs.download_cache_key }}
 
       - name: "🧪 Build and Verify"
         shell: sh

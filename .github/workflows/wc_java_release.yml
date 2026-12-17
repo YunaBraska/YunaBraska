@@ -28,6 +28,11 @@ on:
         required: false
         default: false
         type: boolean
+      download_cache_key:
+        description: Cache public test files in .cache/test-downloads for this version and UTC day. Empty disables caching.
+        required: false
+        default: ''
+        type: string
       upstream_repository:
         description: Upstream repository.
         required: false
@@ -172,6 +177,7 @@ jobs:
     uses: ./.github/workflows/wc_java_build_common.yml
     with:
       ref: ${{ github.sha }}
+      download_cache_key: ${{ inputs.download_cache_key }}
       upstream_version: ${{ needs.version.outputs.upstream_version }}
       dry_run: ${{ needs.mode.outputs.dry_run == 'true' }}
       upload_artifact: true
