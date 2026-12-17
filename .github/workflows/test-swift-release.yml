@@ -3,6 +3,9 @@ name: 🧪 CI · Swift Release Authentication
 on:
   pull_request:
     paths:
+      - .github/actions/developer-id/**
+      - .github/workflows/wc_cpp_macos_build.yml
+      - .github/workflows/wc_dotnet_build_native.yml
       - .github/actions/app-version/**
       - .github/actions/app-languages/**
       - .github/scripts/python/test/app_languagesTest.py
@@ -32,6 +35,17 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
+      - id: unsigned
+        uses: ./.github/actions/developer-id
+        env:
+          REQUIRE_NOTARY: 'false'
+          CERTIFICATE: ''
+          CERTIFICATE_PASSWORD: ''
+          NOTARY_KEY: ''
+          NOTARY_KEY_ID: ''
+          NOTARY_ISSUER: ''
+      - name: Verify the unsigned build needs no keychain
+        run: test '${{ steps.unsigned.outputs.identity }}' = - && test -z '${{ steps.unsigned.outputs.keychain }}${{ steps.unsigned.outputs.notary_profile }}'
       - name: Check app languages for Swift and Qt
         run: python3 -m unittest discover -s .github/scripts/python/test -p app_languagesTest.py -v
       - name: Check release decisions against real Git history

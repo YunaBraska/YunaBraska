@@ -13,29 +13,35 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class SigningScopeTest(unittest.TestCase):
-    def test_builds_do_not_change_user_keychain_settings(self):
+    def test_builds_share_job_scoped_signing_and_always_clean_up(self):
         for workflow in ("wc_cpp_macos_build", "wc_swift_build_common", "wc_dotnet_build_native"):
             with self.subTest(workflow=workflow):
                 source = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text()
+                self.assertIn("uses: $/.github/actions/developer-id", source)
+                self.assertIn("MACOS_SIGNING_KEYCHAIN", source)
+                self.assertIn("security delete-keychain", source.split("if: always()")[-1])
+                self.assertNotIn("security create-keychain", source)
                 self.assertNotIn("security default-keychain", source)
                 self.assertNotIn("security list-keychains", source)
-                self.assertIn("MACOS_SIGNING_KEYCHAIN", source)
-                self.assertIn("security delete-keychain", source)
-                self.assertIn("if: always()", source)
 
-    def test_unsigned_builds_never_open_a_keychain(self):
-        for workflow in ("wc_cpp_macos_build", "wc_swift_build_common"):
-            with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as directory:
-                source = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text()
-                step = source.split("        id: signing\n", 1)[1].split("\n      - name:", 1)[0]
-                body = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    def test_unsigned_and_incomplete_credentials_never_touch_the_keychain(self):
+        action = (ROOT / ".github/actions/developer-id/action.yml").read_text()
+        body = textwrap.dedent(action.split("      run: |\n", 1)[1])
+        self.assertNotIn("security default-keychain", action)
+        self.assertNotIn("security list-keychains", action)
+        for credentials, valid in [({}, True), ({"REQUIRE_NOTARY": "true"}, False), ({"CERTIFICATE": "partial"}, False),
+                                   ({"NOTARY_KEY_ID": "id"}, False), ({"CERTIFICATE_PASSWORD": "partial"}, False)]:
+            with self.subTest(credentials=credentials), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / "output"
-                variables = {name: "" for name in re.findall(r"^          (\w+):", step, re.M)}
-                # No host tools or credentials in an unsigned setup step.
-                variables.update(PATH=directory, RUNNER_TEMP=directory, GITHUB_OUTPUT=str(output),
-                                 SIGN_UPDATES="false", UPDATE_PUBLIC_KEY="")
-                subprocess.run(["/bin/sh", "-ec", body], env=variables, check=True, capture_output=True)
-                self.assertIn("identity=-", output.read_text().splitlines())
+                env = dict(PATH=directory, RUNNER_TEMP=directory, GITHUB_OUTPUT=str(output), REQUIRE_NOTARY="false",
+                           CERTIFICATE="", CERTIFICATE_PASSWORD="", NOTARY_KEY="", NOTARY_KEY_ID="", NOTARY_ISSUER="")
+                result = subprocess.run(["/bin/sh", "-ec", body], env=env | credentials, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0 if valid else 1, result.stderr)
+                if valid:
+                    self.assertIn("identity=-", output.read_text().splitlines())
+                else:
+                    self.assertFalse(output.exists())
+                    self.assertIn("Developer ID", result.stderr)
 
 
 REVISION = "a" * 40
