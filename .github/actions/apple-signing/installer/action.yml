@@ -1,0 +1,25 @@
+name: Sign Mac App Store installer
+description: Verify the signed app and create its .pkg alongside it.
+inputs:
+  app:
+    description: Signed .app bundle.
+    required: true
+  bundle_id:
+    description: Expected application identifier.
+    required: true
+  keychain:
+    description: Job keychain from apple-signing.
+    required: true
+  identity:
+    description: Installer identity from apple-signing.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        APP: ${{ inputs.app }}
+        BUNDLE_ID: ${{ inputs.bundle_id }}
+        MACOS_SIGNING_KEYCHAIN: ${{ inputs.keychain }}
+        INSTALLER_IDENTITY: ${{ inputs.identity }}
+      run: sh "$GITHUB_ACTION_PATH/package.sh"

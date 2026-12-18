@@ -45,7 +45,32 @@ It must create this signed app:
 dist/app-store/<App>.app
 ```
 
-The shared workflow then builds the unsigned installer, signs it with the imported Mac Installer Distribution identity, and checks that the bundle ID is exact, the app has the App Sandbox entitlement, no `Sparkle.framework` is embedded, the code signature is valid, and the installer package is signed. It also rejects Store bundles containing donation links to GitHub Sponsors, Buy Me a Coffee, Ko-fi, or Liberapay. Product adapters must compile those links out when `APP_STORE_BUILD=1`. Direct distributions may retain them. The package is retained for one day.
+The shared workflow runs the same Store policy check on the app that the upload job runs on the installer. Remove donation links, purchase flows and automatic updaters from Store builds.
+
+Projects that assemble their app from existing builds can use the same two steps after signing the app. Use the same pinned revision as the certificate import.
+
+```yaml
+- uses: YunaBraska/YunaBraska/.github/actions/check-apple-store@<commit>
+  with:
+    package: dist/app-store/Example.app
+- uses: YunaBraska/YunaBraska/.github/actions/apple-signing/installer@<commit>
+  with:
+    app: dist/app-store/Example.app
+    bundle_id: com.example.app
+    keychain: ${{ steps.signing.outputs.keychain }}
+    identity: ${{ steps.signing.outputs.installer_identity }}
+```
+
+The installer checks the bundle ID, category, resource metadata, signature and sandbox. Only a verified package appears next to the app. The job removes temporary packages even when signing fails. Keep the existing keychain cleanup step.
+
+## Test a branch without publishing
+
+Run both checks from the shared repository. Replace BRANCH with the branch name. The Mac check uses disposable certificates on GitHub-hosted runners. Neither check uploads a build.
+
+```sh
+gh workflow run test-ios-app-store.yml --ref BRANCH
+gh workflow run test-swift-release.yml --ref BRANCH
+```
 
 ## Secrets
 

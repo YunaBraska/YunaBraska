@@ -35,7 +35,8 @@ class WorkflowBaseTest(unittest.TestCase):
 
     def commit(self, pin, mode):
         self.path.write_text("    uses: YunaBraska/YunaBraska/.github/workflows/wc_test.yml@" + pin*40 +
-                             "\n    with:\n      mode: " + mode + "\n")
+                             "\n    with:\n      mode: " + mode + "\n"
+                             "    - uses: YunaBraska/YunaBraska/.github/actions/apple-signing/installer@" + pin*40 + "\n")
         self.git("add", ".")
         self.git("commit", "-qm", mode)
 
@@ -106,6 +107,25 @@ class WorkflowBaseTest(unittest.TestCase):
 
 
 class WeeklyMergeTest(unittest.TestCase):
+    def test_shared_refs_update_together_and_preserve_other_actions_and_comments(self):
+        step = maintenance_step("sync_shared_workflow_refs()")
+        update = next(line.strip() for line in step.splitlines() if '"${workflow_file}" > "${updated_file}"' in line)
+        prefix = "YunaBraska/YunaBraska/.github/"
+
+        def refs(revision):
+            return (f"  uses: {prefix}workflows/wc_macos_app_store.yml@{revision}\n" +
+                    "".join(f"  - uses: {prefix}actions/apple-signing{suffix}@{revision} # signed\n"
+                            for suffix in ("", "/installer", "/cleanup")) +
+                    f"  - uses: {prefix}actions/apple-signing@main\n  - uses: actions/checkout@{'a'*40}\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp) / "build.yml", Path(tmp) / "output.yml"
+            src.write_text(refs("a"*40))
+            env = dict(PATH=os.environ["PATH"], workflow_file=str(src), updated_file=str(dst),
+                       GITHUB_WORKSPACE=str(SCRIPT.parents[2]), shared_revision="b"*40)
+            subprocess.run(["sh", "-ec", update], cwd=tmp, env=env, check=True)
+            self.assertEqual(dst.read_text(), refs("b"*40))
+
     def test_existing_build_callers_gain_a_distinct_draft_check_once(self):
         source = maintenance_step("sync_shared_workflow_refs()")
         migration = source[source.index("upgrade_pr_check()"):source.index("sync_shared_workflow_refs()")]
