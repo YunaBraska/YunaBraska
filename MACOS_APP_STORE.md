@@ -63,6 +63,15 @@ Projects that assemble their app from existing builds can use the same two steps
 
 The installer checks the bundle ID, category, resource metadata, signature and sandbox. Only a verified package appears next to the app. The job removes temporary packages even when signing fails. Keep the existing keychain cleanup step.
 
+## Test a branch without publishing
+
+Run both checks from the shared repository. Replace BRANCH with the branch name. The Mac check uses disposable certificates on GitHub-hosted runners. Neither check uploads a build.
+
+```sh
+gh workflow run test-ios-app-store.yml --ref BRANCH
+gh workflow run test-swift-release.yml --ref BRANCH
+```
+
 ## Secrets
 
 Every participating repository needs these Base64 values. They are Store-specific and do not replace the existing direct-release secrets.
