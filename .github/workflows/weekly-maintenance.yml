@@ -132,7 +132,7 @@ jobs:
                       *) continue ;;
                     esac
                     updated_file=$(mktemp "${RUNNER_TEMP}/workflow-update.XXXXXX")
-                    sed -E "s#^([[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+YunaBraska/YunaBraska/\\.github/(workflows/[[:alnum:]_.-]+\\.ya?ml|actions/[[:alnum:]_.-]+))@[0-9a-f]{40}([[:space:]].*|$)#\\1@${shared_revision}\\4#" "${workflow_file}" > "${updated_file}"
+                    python3 -I "${GITHUB_WORKSPACE}/.github/scripts/reconcile-workflow-base.py" --pin "${shared_revision}" < "${workflow_file}" > "${updated_file}"
                     if [ "${workflow_file##*/}" = build-pr.yml ]; then
                       upgrade_pr_check "${updated_file}" "${shared_revision}"
                     fi
