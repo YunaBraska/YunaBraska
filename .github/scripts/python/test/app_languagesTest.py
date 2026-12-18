@@ -27,6 +27,13 @@ class LanguageCheckTest(unittest.TestCase):
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+            return result.stdout
+
+    def test_partial_catalogs_report_missing_keys_without_blocking_builds(self):
+        files = {f"Resources/{code}.lproj/Localizable.strings": '"key" = "value";' for code in CODES}
+        files["Resources/en.lproj/Localizable.strings"] += '\n"missing" = "value";'
+        self.assertIn("::warning::", self.check(files))
+
     def test_swift_resources_include_variants_and_extra_languages(self):
         files = {f"Resources/{code}.lproj/Localizable.strings": '"key" = "value";' for code in CODES + ["it"]}
         self.check(files)

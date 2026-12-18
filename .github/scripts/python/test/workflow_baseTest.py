@@ -43,6 +43,22 @@ class WorkflowBaseTest(unittest.TestCase):
     def reconcile(self):
         return subprocess.run([sys.executable, SCRIPT, "main"], cwd=self.repo, capture_output=True)
 
+    def test_effective_protection_requires_the_single_actions_gate(self):
+        for rules, classic, valid in [
+            (["CI"], [], True), ([], ["CI"], True), ([], [], False),
+            (["CI"], ["build / build"], False), (["CI", "build / macos"], [], False),
+        ]:
+            with self.subTest(rules=rules, classic=classic):
+                def checks(names):
+                    return [{"context": name, "app_id": 15368} for name in names]
+                effective = [{"type": "required_status_checks", "parameters": {
+                    "strict_required_status_checks_policy": True,
+                    "required_status_checks": [{"context": name, "integration_id": 15368} for name in rules]}}]
+                branch = {"protection": {"required_status_checks": {"checks": checks(classic)}}}
+                check = subprocess.run([sys.executable, SCRIPT.with_name("check-app-protection.py")],
+                                       input=json.dumps([effective, branch]), text=True, capture_output=True)
+                self.assertEqual(check.returncode == 0, valid, check.stderr)
+
     def test_xcode_dry_run_upgrades_only_shared_apple_jobs_without_publishing(self):
         workflows = self.path.parent
         shutil.copytree(SCRIPT.parents[1] / "workflows", workflows, dirs_exist_ok=True)

@@ -1,0 +1,18 @@
+name: Select app checks
+description: Compare the head against the merge base without executing pull request code.
+outputs:
+  required:
+    description: JSON job names
+    value: ${{ steps.diff.outputs.required }}
+runs:
+  using: composite
+  steps:
+    - id: diff
+      shell: sh
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set -eu
+        required=$(python3 -I "$GITHUB_ACTION_PATH/../changes.py" "$BASE" "$HEAD_SHA")
+        echo "required=$required" >> "$GITHUB_OUTPUT"

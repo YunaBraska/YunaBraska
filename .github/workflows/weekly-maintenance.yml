@@ -112,6 +112,14 @@ jobs:
                     continue
                   fi
 
+                  if [ -z "$open_pr" ] && grep -q 'YunaBraska/YunaBraska/.github/actions/app-check@' "${checkout}/.github/workflows/build-pr.yml" 2>/dev/null; then
+                    if ! rules=$(gh api "repos/$repository/rules/branches/$default_branch") ||
+                       ! protection=$(gh api "repos/$repository/branches/$default_branch") ||
+                       ! printf '[%s,%s]' "$rules" "$protection" | python3 -I .github/scripts/check-app-protection.py; then
+                      echo "::error::$repository has inconsistent branch protection."
+                      failures=$((failures + 1))
+                    fi
+                  fi
                   git -C "${checkout}" config user.name 'Kira Bot'
                   git -C "${checkout}" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
                   previous_head=$(git -C "${checkout}" rev-parse HEAD)

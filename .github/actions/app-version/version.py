@@ -1,23 +1,13 @@
 """One calendar date per app delivery. A job may finish after UTC midnight."""
 from datetime import date, datetime, timezone
 from os import environ
-from pathlib import PurePosixPath
+from changes import changed_files, product_file
 import subprocess
 import sys
 
 
 def run(*args):
     return subprocess.check_output(args, text=True).strip()
-
-
-def product_file(path):
-    item = PurePosixPath(path)
-    if path == "docs/Page/_config.yml" or path.startswith("docs/third-party/"):
-        return True
-    ignored = {".github", "docs", "test", "tests", "spec", "specs", "example", "examples", "benchmark", "benchmarks"}
-    return (not any(part.lower() in ignored for part in item.parts[:-1])
-            and not item.name.startswith(("README", "LICENSE"))
-            and item.name not in {".editorconfig", ".gitignore"} and item.suffix.lower() != ".md")
 
 
 def eligible(request, version):
@@ -39,8 +29,7 @@ def eligible(request, version):
                 continue
             if day.year < 1000 or day > today or tag != f"{day.year}.{day.month}.{day.day}":
                 continue
-            paths = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", tag, "HEAD", "--"]).decode(errors="surrogateescape")
-            if not any(product_file(path) for path in paths.split("\0") if path):
+            if not any(map(product_file, changed_files(f"{tag}..HEAD"))):
                 return False
             break
     repo = "repos/" + environ["GITHUB_REPOSITORY"]

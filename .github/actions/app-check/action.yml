@@ -1,0 +1,13 @@
+name: App checks
+description: Verify every required job for the current change.
+inputs:
+  results:
+    description: Direct job dependencies and their results.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        NEEDS: ${{ inputs.results }}
+      run: python3 -I "$GITHUB_ACTION_PATH/check.py"

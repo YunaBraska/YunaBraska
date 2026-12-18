@@ -101,6 +101,15 @@ esac
             self.assertFalse(list(root.glob("apple-signing.*")))
             self.assertFalse((root / "output").exists())
 
+    def test_store_signing_probe_is_bounded_before_compilation(self):
+        for platform in ("ios", "macos"):
+            source = (ROOT / f".github/workflows/wc_{platform}_app_store.yml").read_text()
+            setup = source.split("id: signing", 1)[1].split("Build Store App", 1)[0]
+            self.assertIn("timeout-minutes: 5", setup)
+        profile = (ROOT / ".github/actions/apple-signing/store-profile.sh").read_text()
+        self.assertIn('codesign --keychain "$KEYCHAIN"', profile)
+        self.assertIn('productsign --keychain "$KEYCHAIN"', profile)
+
     def test_store_imports_are_scoped_to_the_packaging_job(self):
         for platform in ("ios", "macos"):
             source = (ROOT / f".github/workflows/wc_{platform}_app_store.yml").read_text()
