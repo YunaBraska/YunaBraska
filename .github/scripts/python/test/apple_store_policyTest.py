@@ -148,15 +148,48 @@ class AppleStorePolicyTest(unittest.TestCase):
             archive.writestr("Payload/Fixture.app/NotABinary.txt", b"AVCaptureVideoDataOutput")
         self.assertEqual(self.check(package).returncode, 0)
 
-    @unittest.skipUnless(sys.platform == "darwin", "Apple productbuild and pkgutil are required")
-    def test_checks_the_mac_installer_payload(self):
-        self.write("Contents/Info.plist",
-                   plistlib.dumps({"CFBundleIdentifier": "org.example.fixture", "CFBundleVersion": "1",
-                                   "CFBundleExecutable": "Fixture"}))
-        self.write("Contents/Resources/donation.html", b"https://github.com/sponsors/owner")
+    def mac_app(self):
+        self.write("Contents/Info.plist", plistlib.dumps({
+            "CFBundleIdentifier": "org.example.fixture", "CFBundleVersion": "1",
+            "CFBundleExecutable": "Fixture", "LSApplicationCategoryType": "public.app-category.utilities",
+        }))
         executable = self.app / "Contents/MacOS/Fixture"
         executable.parent.mkdir()
         shutil.copy("/usr/bin/true", executable)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Requires macOS signing tools")
+    def test_signing_failure_leaves_neither_a_partial_nor_an_unsigned_installer(self):
+        self.mac_app()
+        entitlements = self.directory / "sandbox.plist"
+        entitlements.write_bytes(plistlib.dumps({"com.apple.security.app-sandbox": True}))
+        subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", entitlements, self.app],
+                       check=True, capture_output=True)
+        keychain = self.directory / "job signing.keychain-db"
+        keychain.touch()
+        # Real productbuild and codesign, no Store credentials or user keychain.
+        signer = self.directory / "productsign"
+        signer.write_text("""#!/bin/sh
+set -eu
+test "$1" = --keychain && test "$2" = "$MACOS_SIGNING_KEYCHAIN" || exit 1
+test "$3" = --sign && test "$4" = "$INSTALLER_IDENTITY" || exit 1
+test -s "$5"
+echo partial > "$6"
+exit 12
+""")
+        signer.chmod(0o700)
+        before = set(self.directory.rglob("*"))
+        result = subprocess.run(["/bin/sh", ROOT / ".github/actions/apple-signing/installer/package.sh"],
+                                cwd=self.directory, text=True, capture_output=True,
+                                env=dict(PATH=f"{self.directory}:/usr/bin:/bin:/usr/sbin", RUNNER_TEMP=str(self.directory),
+                                         APP=str(self.app), BUNDLE_ID="org.example.fixture",
+                                         MACOS_SIGNING_KEYCHAIN=str(keychain), INSTALLER_IDENTITY="Installer"))
+        self.assertEqual(result.returncode, 12, result.stderr)
+        self.assertEqual(set(self.directory.rglob("*")), before)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Apple productbuild and pkgutil are required")
+    def test_checks_the_mac_installer_payload(self):
+        self.mac_app()
+        self.write("Contents/Resources/donation.html", b"https://github.com/sponsors/owner")
         package = self.directory / "Fixture.pkg"
         subprocess.run(["/usr/bin/productbuild", "--component", str(self.app), "/Applications", str(package)],
                        check=True, capture_output=True)

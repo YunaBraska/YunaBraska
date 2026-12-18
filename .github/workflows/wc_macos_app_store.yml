@@ -91,64 +91,20 @@ jobs:
           MACOS_APP_STORE_PROFILE_PATH: ${{ steps.signing.outputs.profile_path }}
         run: |
           set -eu
-          test -f scripts/package-app-store.sh
+          : "${MACOS_SIGNING_KEYCHAIN:?Missing Store signing keychain}"
+          export TMPDIR="${MACOS_SIGNING_KEYCHAIN%/*}/tmp"
+          mkdir -m 700 "$TMPDIR"
           sh scripts/package-app-store.sh "${APP_STORE_MARKETING_VERSION}" "${APP_STORE_BUILD_NUMBER}"
 
-      - name: "📦 Build Store Package"
-        shell: sh
-        env:
-          APP_NAME: ${{ inputs.app_name }}
-        run: |
-          set -eu
-          app="dist/app-store/${APP_NAME}.app"
-          unsigned_package="${RUNNER_TEMP}/${APP_NAME}-${GITHUB_RUN_ID}.unsigned.pkg"
-          test -d "${app}"
-          productbuild --component "${app}" /Applications "${unsigned_package}"
-
-      - name: "🔏 Sign Store Package"
-        shell: sh
-        env:
-          APP_NAME: ${{ inputs.app_name }}
-          MACOS_SIGNING_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
-          INSTALLER_IDENTITY: ${{ steps.signing.outputs.installer_identity }}
-        run: |
-          set -eu
-          package="dist/app-store/${APP_NAME}.pkg"
-          unsigned_package="${RUNNER_TEMP}/${APP_NAME}-${GITHUB_RUN_ID}.unsigned.pkg"
-          test -f "${unsigned_package}"
-          productsign --keychain "$MACOS_SIGNING_KEYCHAIN" --sign "${INSTALLER_IDENTITY}" "${unsigned_package}" "${package}"
-
-      - name: "🔍 Check Store Package"
-        shell: sh
-        env:
-          APP_NAME: ${{ inputs.app_name }}
-          BUNDLE_ID: ${{ inputs.bundle_id }}
-        run: |
-          set -eu
-          app="dist/app-store/${APP_NAME}.app"
-          package="dist/app-store/${APP_NAME}.pkg"
-          test -d "${app}" || { printf '%s\n' "Missing app: ${app}" >&2; exit 1; }
-          test -f "${package}" || { printf '%s\n' "Missing package: ${package}" >&2; exit 1; }
-          app_bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${app}/Contents/Info.plist") || { printf '%s\n' 'Missing application bundle identifier.' >&2; exit 1; }
-          test "${app_bundle_id}" = "${BUNDLE_ID}" || { printf '%s\n' "Unexpected application bundle identifier: ${app_bundle_id}" >&2; exit 1; }
-          app_category=$(/usr/libexec/PlistBuddy -c 'Print :LSApplicationCategoryType' "${app}/Contents/Info.plist") || { printf '%s\n' 'Missing application category.' >&2; exit 1; }
-          test -n "${app_category}" || { printf '%s\n' 'Empty application category.' >&2; exit 1; }
-          find "${app}/Contents/Resources" -type d -name '*.bundle' -print | while IFS= read -r bundle; do
-            info="${bundle}/Contents/Info.plist"
-            test -f "${info}" || { printf '%s\n' "Missing resource bundle metadata: ${bundle}" >&2; exit 1; }
-            resource_bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${info}") || { printf '%s\n' "Missing resource bundle identifier: ${bundle}" >&2; exit 1; }
-            test -n "${resource_bundle_id}" || { printf '%s\n' "Empty resource bundle identifier: ${bundle}" >&2; exit 1; }
-          done
-          codesign --verify --deep --strict --verbose=2 "${app}" || { printf '%s\n' 'Invalid application signature.' >&2; exit 1; }
-          codesign -d --entitlements :- "${app}" 2>/dev/null | /usr/bin/grep -A 1 '<key>com.apple.security.app-sandbox</key>' | /usr/bin/grep -F '<true/>' >/dev/null || { printf '%s\n' 'Missing App Sandbox entitlement.' >&2; exit 1; }
-          test -z "$(find "${app}/Contents" -type d -name Sparkle.framework -print -quit)" || { printf '%s\n' 'Store app must not contain Sparkle.' >&2; exit 1; }
-          for forbidden_domain in github.com/sponsors buymeacoffee.com ko-fi.com liberapay.com; do
-            if find "${app}/Contents" -type f ! -path '*/_CodeSignature/*' ! -name embedded.provisionprofile -exec strings {} + | grep -Fq "${forbidden_domain}"; then
-              printf '%s\n' "Store app must not contain ${forbidden_domain}." >&2
-              exit 1
-            fi
-          done
-          pkgutil --check-signature "${package}" || { printf '%s\n' 'Invalid installer package signature.' >&2; exit 1; }
+      - uses: $/.github/actions/check-apple-store
+        with:
+          package: dist/app-store/${{ inputs.app_name }}.app
+      - uses: $/.github/actions/apple-signing/installer
+        with:
+          app: dist/app-store/${{ inputs.app_name }}.app
+          bundle_id: ${{ inputs.bundle_id }}
+          keychain: ${{ steps.signing.outputs.keychain }}
+          identity: ${{ steps.signing.outputs.installer_identity }}
 
       - name: "📦 Upload Store Package"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
