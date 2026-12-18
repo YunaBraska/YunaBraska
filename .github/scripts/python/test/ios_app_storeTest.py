@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import plistlib
@@ -46,14 +47,15 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, self.workflow)
 
-    @unittest.skipUnless(sys.platform == "darwin", "Store profiles require PlistBuddy")
-    def test_missing_installer_identity_fails_and_removes_the_job_directory(self):
+    @contextmanager
+    def mac_store_import(self, installer):
         import base64
         action = ROOT / ".github/actions/apple-signing"
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             # Only these utilities and the test security command are reachable.
-            for exe in ("bin/sh", "bin/rm", "bin/cat", "usr/bin/awk", "usr/bin/mktemp", "usr/bin/base64", "usr/bin/uuidgen"):
+            for exe in ("bin/sh", "bin/rm", "bin/cat", "bin/mv", "bin/chmod", "usr/bin/awk",
+                        "usr/bin/mktemp", "usr/bin/base64", "usr/bin/uuidgen"):
                 (root / Path(exe).name).symlink_to("/" + exe)
             security = root / "security"
             security.write_text("""#!/bin/sh
@@ -61,7 +63,9 @@ case "$1" in
   create-keychain) > "$4" ;;
   import|set-keychain-settings|unlock-keychain|set-key-partition-list) ;;
   cms) cat "$4" ;;
-  find-identity) echo '1) APP "Mac App Distribution: Fixture"' ;;
+  find-identity)
+    echo '1) APP "Mac App Distribution: Fixture"'
+    if [ "$INSTALLER" = yes ]; then echo '2) PKG "Mac Installer Distribution: Fixture"'; fi ;;
   delete-keychain) rm "$2" ;;
   *) exit 2 ;;
 esac
@@ -71,8 +75,27 @@ esac
                        "Entitlements": {"com.apple.application-identifier": "TEAM.test"}}
             env = dict(PATH=temp, RUNNER_TEMP=temp, GITHUB_ACTION_PATH=str(action), GITHUB_OUTPUT=str(root / "output"),
                        DISTRIBUTION="macos", CERTIFICATE="QQ==", INSTALLER_CERTIFICATE="Qg==", CERTIFICATE_PASSWORD="test",
-                       BUNDLE_ID="test", PROFILE=base64.b64encode(plistlib.dumps(profile)).decode())
+                       BUNDLE_ID="test", PROFILE=base64.b64encode(plistlib.dumps(profile)).decode(),
+                       INSTALLER="yes" if installer else "no")
             result = subprocess.run(["/bin/sh", action / "import.sh"], env=env, text=True, capture_output=True)
+            yield root, result
+
+    @unittest.skipUnless(sys.platform == "darwin", "Store profiles require PlistBuddy")
+    def test_mac_profile_is_readable_after_embedding_but_signing_material_stays_private(self):
+        with self.mac_store_import(installer=True) as (root, result):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = dict(line.split("=", 1) for line in (root / "output").read_text().splitlines())
+            keychain = Path(output["keychain"])
+            self.assertEqual(keychain.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(keychain.stat().st_mode & 0o777, 0o600)
+            embedded = root / "Fixture.app/Contents/embedded.provisionprofile"
+            embedded.parent.mkdir(parents=True)
+            subprocess.run(["/bin/cp", output["profile_path"], embedded], umask=0o022, check=True)
+            self.assertEqual(embedded.stat().st_mode & 0o777, 0o644)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Store profiles require PlistBuddy")
+    def test_missing_installer_identity_fails_and_removes_the_job_directory(self):
+        with self.mac_store_import(installer=False) as (root, result):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Missing Mac Installer Distribution identity", result.stderr)
             self.assertFalse(list(root.glob("apple-signing.*")))

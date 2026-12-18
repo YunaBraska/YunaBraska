@@ -32,6 +32,10 @@ fi
 test -n "$identity" || { echo "Missing Store distribution identity." >&2; exit 1; }
 test "$profile_identifier" = "$team_id.$BUNDLE_ID" || { echo 'Profile does not match the app identifier.' >&2; exit 1; }
 mv "$work/profile" "$path"
+if [ "$DISTRIBUTION" = macos ]; then
+  # cp preserves restrictive modes when embedding the profile in a root-owned installer.
+  chmod 0644 "$path"
+fi
 {
   printf 'identity=%s\nteam_id=%s\n' "$identity" "$team_id"
   printf 'profile_name=%s\nprofile_uuid=%s\nprofile_path=%s\n' "$profile_name" "$profile_uuid" "$path"
