@@ -2,6 +2,7 @@ name: "🧪 CI · iPhone and iPad Store"
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - .github/workflows/wc_apple_testflight.yml
       - .github/workflows/wc_ios_app_store.yml
@@ -22,8 +23,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   contract:
+    if: github.event.pull_request.draft != true
     runs-on: xcode-27
     timeout-minutes: 5
     steps:

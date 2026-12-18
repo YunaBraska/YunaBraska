@@ -26,6 +26,10 @@ The inputs deliberately carry the product build commands. Qt, CMake, Rust bridge
 
 Use native runners for architectures that execute tests. Do not add QEMU as a substitute for macOS or Linux ARM runtime verification. The worker matrix uses `fail-fast: false` so every platform reports its own result.
 
+The ARM check stays named `🍎 macos-latest` for branch protection when the
+managed `xcode-N` runner advances. The job still runs the native build, tests
+and packaging on the selected Xcode image. Intel retains its own check.
+
 ## Signing and publication
 
 Only the separate Store jobs sign and upload internal Apple builds after a snapshot. A stable macOS release may import the existing Developer ID certificate, notarize its final archive and sign its direct-update feed. The product release coordinator verifies its exact assets and creates the Homebrew cask input before publication. This prevents a generic workflow from guessing product names, archive contents, update paths or package commands.

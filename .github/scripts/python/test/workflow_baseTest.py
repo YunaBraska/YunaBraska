@@ -106,6 +106,53 @@ class WorkflowBaseTest(unittest.TestCase):
 
 
 class WeeklyMergeTest(unittest.TestCase):
+    def test_existing_build_callers_gain_a_distinct_draft_check_once(self):
+        source = maintenance_step("sync_shared_workflow_refs()")
+        migration = source[source.index("upgrade_pr_check()"):source.index("sync_shared_workflow_refs()")]
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "build-pr.yml"
+            for kind in ("java", "node"):
+                call = f"    uses: YunaBraska/YunaBraska/.github/workflows/wc_{kind}_build_common.yml@{revision}\n"
+                old = ("on:\n  pull_request:\n    types:\n      - opened\n      - synchronize\n      - reopened\n"
+                       "  workflow_dispatch:\nconcurrency:\n  cancel-in-progress: false\njobs:\n  build:\n" + call)
+                for content in [old, old.replace("  build:", "  custom:")]:
+                    path.write_text(content)
+                    for _ in range(2):
+                        subprocess.run(["sh", "-ec", migration + '\nupgrade_pr_check "$1" "$2"', "sh", path, revision],
+                                       cwd=tmp, check=True)
+                    updated = path.read_text()
+                    if content != old:
+                        self.assertEqual(updated, content)
+                        continue
+                    self.assertEqual(updated.count("wc_draft.yml@" + revision), 1)
+                    self.assertIn("ready_for_review", updated)
+                    self.assertIn("converted_to_draft", updated)
+                    self.assertIn("  build:\n    if: github.event.pull_request.draft != true\n" + call, updated)
+                    self.assertIn("  workflow_dispatch:", updated)
+                    self.assertIn("cancel-in-progress: true", updated)
+
+    def test_draft_checks_parse_workflows_without_executing_them(self):
+        workflow = SCRIPT.parents[1] / "workflows/wc_draft.yml"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / ".github/workflows"
+            path.mkdir(parents=True)
+            script = subprocess.check_output([
+                "ruby", "-ryaml", "-e",
+                'print YAML.load_file(ARGV[0]).fetch("jobs").fetch("syntax").fetch("steps").last.fetch("run")',
+                workflow], text=True)
+            candidate = path / "build.yml"
+            for content, valid in [
+                ("on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: touch executed\n", True),
+                ("on: push\njobs: [", False),
+                ("on: push\njobs: {}\n", False),
+                ("jobs:\n  build: {}\n", False),
+            ]:
+                candidate.write_text(content)
+                result = subprocess.run(["bash", "-ec", script], cwd=tmp, capture_output=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                self.assertFalse((Path(tmp) / "executed").exists())
+
     def test_candidate_workflow_must_accept_the_actual_app_call(self):
         validator = SCRIPT.with_name("check-workflow-calls.rb")
         with tempfile.TemporaryDirectory() as tmp:

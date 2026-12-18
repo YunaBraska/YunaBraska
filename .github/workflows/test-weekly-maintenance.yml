@@ -2,7 +2,9 @@ name: Weekly maintenance checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
+      - .github/workflows/wc_draft.yml
       - .github/workflows/weekly-maintenance.yml
       - .github/workflows/wc_app_dependencies.yml
       - .github/scripts/app-dependencies.py
@@ -15,11 +17,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   resolve:
+    if: github.event.pull_request.draft != true
     uses: ./.github/workflows/wc_app_dependencies.yml
 
   reconciliation:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
