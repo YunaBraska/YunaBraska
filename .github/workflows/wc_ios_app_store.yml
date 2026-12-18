@@ -73,6 +73,7 @@ jobs:
 
       - name: Prepare Store signing
         id: signing
+        timeout-minutes: 5
         uses: $/.github/actions/apple-signing
         with:
           distribution: ios

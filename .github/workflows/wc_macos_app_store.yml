@@ -67,6 +67,7 @@ jobs:
 
       - name: Prepare Store signing
         id: signing
+        timeout-minutes: 5
         uses: $/.github/actions/apple-signing
         with:
           distribution: macos
@@ -100,6 +101,7 @@ jobs:
         with:
           package: dist/app-store/${{ inputs.app_name }}.app
       - uses: $/.github/actions/apple-signing/installer
+        timeout-minutes: 5
         with:
           app: dist/app-store/${{ inputs.app_name }}.app
           bundle_id: ${{ inputs.bundle_id }}

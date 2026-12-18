@@ -9,6 +9,8 @@ on:
       - .github/workflows/wc_cpp_macos_build.yml
       - .github/workflows/wc_dotnet_build_native.yml
       - .github/actions/app-version/**
+      - .github/actions/app-check/**
+      - .github/workflows/weekly-releases.yml
       - .github/actions/app-languages/**
       - .github/scripts/python/test/app_languagesTest.py
       - .github/scripts/python/test/app_releaseTest.py

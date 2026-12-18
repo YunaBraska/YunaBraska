@@ -2,43 +2,38 @@ name: App build scope
 
 on:
   workflow_call:
+    inputs:
+      checks:
+        description: Optional job names and matching paths, one job per line.
+        type: string
+        default: ''
     outputs:
-      docs_only:
-        description: True only for a verified documentation-only pull request.
-        value: ${{ jobs.scope.outputs.docs_only }}
+      required:
+        description: JSON list of the jobs required for this change.
+        value: ${{ jobs.scope.outputs.required }}
 
 permissions:
   contents: read
 
 jobs:
   scope:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      docs_only: ${{ steps.diff.outputs.docs_only }}
+      required: ${{ github.event_name != 'pull_request' && '["build"]' || steps.diff.outputs.required }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           sparse-checkout: .github/workflows
           sparse-checkout-cone-mode: false
           fetch-depth: 0
           persist-credentials: false
       - id: diff
-        shell: sh
+        if: github.event_name == 'pull_request'
+        uses: $/.github/actions/app-version/scope
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -eu
-          # Missing history and changes outside known site paths both require a build.
-          # Site configuration can also be packaged as OAuth client metadata.
-          if git diff --quiet --no-renames "$BASE...$HEAD_SHA" -- docs/Page/_config.yml &&
-             git diff --quiet --no-renames "$BASE...$HEAD_SHA" -- . \
-              ':(exclude)README.md' ':(exclude)docs/Page/**' ':(exclude)docs/site/**' \
-              ':(exclude)docs/app-store/**' ':(exclude).github/workflows/product-pages.yml'; then
-            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
-          fi
+          EXTRA_CHECKS: ${{ inputs.checks }}
       - name: Check shipped language catalogs
-        if: steps.diff.outputs.docs_only != 'true'
+        if: github.event_name == 'pull_request' && contains(fromJSON(steps.diff.outputs.required), 'build')
         uses: $/.github/actions/app-languages

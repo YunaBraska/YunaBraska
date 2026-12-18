@@ -31,6 +31,18 @@ else
 fi
 test -n "$identity" || { echo "Missing Store distribution identity." >&2; exit 1; }
 test "$profile_identifier" = "$team_id.$BUNDLE_ID" || { echo 'Profile does not match the app identifier.' >&2; exit 1; }
+# Verify actual key access before spending a runner on compilation.
+if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+  mkdir "$work/payload"
+  cp /usr/bin/true "$work/payload/probe"
+  codesign --keychain "$KEYCHAIN" --force --sign "$identity" --timestamp=none "$work/payload/probe"
+  codesign --verify --strict "$work/payload/probe"
+  if [ "$DISTRIBUTION" = macos ]; then
+    pkgbuild --root "$work/payload" --identifier "$BUNDLE_ID.probe" --version 1 "$work/probe.pkg"
+    productsign --keychain "$KEYCHAIN" --sign "$installer" "$work/probe.pkg" "$work/signed.pkg"
+    pkgutil --check-signature "$work/signed.pkg"
+  fi
+fi
 mv "$work/profile" "$path"
 if [ "$DISTRIBUTION" = macos ]; then
   # cp preserves restrictive modes when embedding the profile in a root-owned installer.

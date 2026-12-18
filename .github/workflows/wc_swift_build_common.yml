@@ -59,13 +59,7 @@ permissions:
   contents: read
 
 jobs:
-  changes:
-    if: github.event_name == 'pull_request'
-    uses: ./.github/workflows/wc_app_changes.yml
-
   build:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result != 'failure' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 210
     permissions:
