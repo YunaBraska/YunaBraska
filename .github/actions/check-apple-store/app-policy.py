@@ -43,6 +43,9 @@ def check_app(app, ios=False):
     if not ios and metadata[1].is_file():
         info = plistlib.loads(metadata[1].read_bytes())
         ios = isinstance(info, dict) and info.get("DTPlatformName") == "iphoneos"
+    profile = app / "Contents/embedded.provisionprofile"
+    if not ios and not profile.is_symlink() and profile.is_file() and (profile.stat().st_mode & 0o444) != 0o444:
+        yield profile.relative_to(app), "macOS provisioning profile is not readable by all users (90255)"
 
     def fail(error):
         raise error

@@ -39,6 +39,17 @@ class AppleStorePolicyTest(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_mac_profile_must_be_readable_without_scanning_its_contents(self):
+        self.write("Contents/Info.plist", plistlib.dumps({}))
+        self.write("Contents/embedded.provisionprofile", b"SKPaymentQueue")
+        profile = self.app / "Contents/embedded.provisionprofile"
+        profile.chmod(0o600)
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Contents/embedded.provisionprofile", result.stderr)
+        profile.chmod(0o644)
+        self.assertEqual(self.check().returncode, 0)
+
     def test_rejects_mac_updater_frameworks_and_feed_configuration(self):
         self.write("Contents/Info.plist", plistlib.dumps({"SUFeedURL": "https://example.org/feed.xml"},
                                                        fmt=plistlib.FMT_BINARY))
