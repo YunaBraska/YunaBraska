@@ -1,0 +1,69 @@
+name: "Build product pages"
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        description: Jekyll source directory.
+        required: true
+        type: string
+      publish:
+        description: Prepare the built site for deployment.
+        type: boolean
+
+permissions:
+  contents: read
+  pages: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: "🧑‍💻 Checkout"
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: "📚 Checkout the shared product catalog"
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: .github/product-pages
+          path: .shared-product-pages
+          persist-credentials: false
+
+      - name: "📚 Stage the product catalog"
+        shell: sh
+        env:
+          PAGE_SOURCE: ${{ inputs.source }}
+        run: |
+          set -eu
+          shared=.shared-product-pages/.github/product-pages
+          for file in "$shared"/_data/* "$shared"/_includes/* "$shared"/assets/*; do
+            target="$PAGE_SOURCE/${file#"$shared"/}"
+            test ! -e "$target"
+            install -D -m 644 "$file" "$target"
+          done
+
+      - name: "📖 Configure Pages"
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: "📖 Build Pages"
+        uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
+        with:
+          source: ${{ inputs.source }}
+          destination: _site
+          build_revision: ${{ github.sha }}
+          token: ${{ github.token }}
+
+      - name: Check public pages and local Store materials
+        run: python3 -I .shared-product-pages/.github/product-pages/check-listing.py
+
+      - name: "📦 Upload Pages"
+        if: inputs.publish && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site

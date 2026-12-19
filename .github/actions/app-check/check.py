@@ -6,8 +6,10 @@ import sys
 needs = json.loads(os.environ["NEEDS"])
 scope = needs.pop("scope")
 if scope["result"] != "success":
-    sys.exit("Change detection and language checks must succeed.")
+    sys.exit("Change detection, language checks and site preview must succeed.")
 required = set(json.loads(scope["outputs"]["required"]))
+if "pages" in required:
+    needs["pages"] = {"result": scope["outputs"].get("preview", "missing")}
 if not required.intersection({"build", "pages"}):
     sys.exit("No primary check selected.")
 for name in sorted(required | needs.keys()):
