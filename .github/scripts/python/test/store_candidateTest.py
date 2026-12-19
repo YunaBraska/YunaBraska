@@ -23,11 +23,11 @@ class StoreCandidateTest(unittest.TestCase):
         self.key = ec.generate_private_key(ec.SECP256R1())
         self.env = dict(GITHUB_REPOSITORY="example/app", GITHUB_SHA="a" * 40,
                         GH_TOKEN="test", BUNDLE_ID="org.example.app",
-                        VERSION="2026.1.2", API_KEY="test", API_ISSUER="test",
+                        VERSION="2026.1.2", PLATFORM="MAC_OS", API_KEY="test", API_ISSUER="test",
                         API_PRIVATE_KEY=self.key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode())
         self.run_info = dict(id=73, event="push", head_sha=self.env["GITHUB_SHA"], head_branch="main",
                              conclusion="success", path=".github/workflows/build-merge.yml",
-                             referenced_workflows=[{"path": "YunaBraska/YunaBraska/.github/workflows/wc_apple_testflight.yml@" + "b" * 40}])
+                             referenced_workflows=[{"path": "YunaBraska/YunaBraska/.github/workflows/wc_app_delivery.yml@" + "b" * 40}])
         self.build = dict(version="73", processingState="VALID", buildAudienceType="APP_STORE_ELIGIBLE",
                           expired=False, usesNonExemptEncryption=False)
         self.requests = []
@@ -52,7 +52,7 @@ class StoreCandidateTest(unittest.TestCase):
                 data = {"data": [{"id": "42", "attributes": {"bundleId": "org.example.app"}}]}
             else:
                 self.assertEqual(url.path, "/v1/builds")
-                for field, value in (("app", "42"), ("preReleaseVersion.platform", "MAC_OS"),
+                for field, value in (("app", "42"), ("preReleaseVersion.platform", self.env["PLATFORM"]),
                                      ("preReleaseVersion.version", "2026.1.2"), ("version", "73")):
                     self.assertEqual(params[f"filter[{field}]"], [value])
                 data = {"data": [{"id": "123", "attributes": self.build}]}
@@ -65,6 +65,10 @@ class StoreCandidateTest(unittest.TestCase):
         return self.output.getvalue().strip()
 
     def test_exact_snapshot_can_be_reused(self):
+        self.assertEqual(self.resolve(), "build=73")
+
+    def test_iphone_and_ipad_use_the_ios_candidate_not_the_mac_build(self):
+        self.env["PLATFORM"] = "IOS"
         self.assertEqual(self.resolve(), "build=73")
 
     def test_a_different_release_date_needs_a_new_package(self):

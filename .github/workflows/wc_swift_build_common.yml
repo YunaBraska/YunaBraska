@@ -129,19 +129,17 @@ jobs:
         run: |
           set -eu
           umask 077
-          if [ -n "${MACOS_UPDATE_PUBLIC_KEY}" ] || [ -n "${MACOS_UPDATE_PRIVATE_KEY}" ]; then
-            test -n "${MACOS_UPDATE_PUBLIC_KEY}"
-            test -n "${MACOS_UPDATE_PRIVATE_KEY}"
-            update_key="${RUNNER_TEMP}/swift-update-key.der"
-            trap 'rm -f "$update_key"' EXIT
-            {
-              printf '\060\056\002\001\000\060\005\006\003\053\145\160\004\042\004\040'
-              printf '%s' "${MACOS_UPDATE_PRIVATE_KEY}" | base64 -D
-            } > "${update_key}"
-            test "$(wc -c < "${update_key}" | tr -d ' ')" = 48
-            derived_update_public_key=$(openssl pkey -inform DER -in "${update_key}" -pubout -outform DER | tail -c 32 | base64)
-            test "${derived_update_public_key}" = "${MACOS_UPDATE_PUBLIC_KEY}"
-          fi
+          test -n "${MACOS_UPDATE_PUBLIC_KEY}"
+          test -n "${MACOS_UPDATE_PRIVATE_KEY}"
+          update_key="${RUNNER_TEMP}/swift-update-key.der"
+          trap 'rm -f "$update_key"' EXIT
+          {
+            printf '\060\056\002\001\000\060\005\006\003\053\145\160\004\042\004\040'
+            printf '%s' "${MACOS_UPDATE_PRIVATE_KEY}" | base64 -D
+          } > "${update_key}"
+          test "$(wc -c < "${update_key}" | tr -d ' ')" = 48
+          derived_update_public_key=$(openssl pkey -inform DER -in "${update_key}" -pubout -outform DER | tail -c 32 | base64)
+          test "${derived_update_public_key}" = "${MACOS_UPDATE_PUBLIC_KEY}"
 
       - name: "🧪 Test"
         shell: sh
