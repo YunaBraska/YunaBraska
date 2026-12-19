@@ -1,145 +1,48 @@
-name: 🏷️ CD · Release
+name: Build and deliver Swift app
 
 on:
   workflow_call:
     inputs:
+      mode:
+        type: string
+        required: true
       force:
-        description: Release unchanged source.
-        required: false
-        default: false
-        type: boolean
-      macos_preflight:
-        description: Test the signed update and check for a matching Store build without publishing.
-        default: false
         type: boolean
       release_notes_prefix:
-        description: Optional text prepended to automatically generated release notes.
-        required: false
-        default: ''
         type: string
       macos_update_public_key:
-        description: Base64 Ed25519 public key for direct macOS updates.
-        required: false
-        default: ''
         type: string
+        required: true
       app_store_app_name:
-        description: App Store bundle name. Empty disables the Store channel.
-        required: false
-        default: ''
         type: string
+        required: true
       app_store_bundle_id:
-        description: App Store bundle identifier. Empty disables the Store channel.
-        required: false
-        default: ''
         type: string
-    secrets:
-      RELEASE_TOKEN:
-        description: Optional repository publisher credential with Contents and Workflows write access.
-        required: false
-      MACOS_SIGNING_CERTIFICATE:
-        required: false
-      MACOS_SIGNING_CERTIFICATE_PASSWORD:
-        required: false
-      MACOS_NOTARY_KEY:
-        required: false
-      MACOS_NOTARY_KEY_ID:
-        required: false
-      MACOS_NOTARY_ISSUER_ID:
-        required: false
-      MACOS_UPDATE_PRIVATE_KEY:
-        required: false
-      MACOS_APP_STORE_APPLICATION_CERTIFICATE:
-        required: false
-      MACOS_APP_STORE_INSTALLER_CERTIFICATE:
-        required: false
-      MACOS_APP_STORE_CERTIFICATE_PASSWORD:
-        required: false
-      MACOS_APP_STORE_PROFILE:
-        required: false
-    outputs:
-      commit_sha:
-        description: Build commit.
-        value: ${{ jobs.build.outputs.commit_sha }}
-      dry_run:
-        description: No releasable changes, native build skipped.
-        value: ${{ jobs.mode.outputs.dry_run }}
-      version:
-        description: Resolved version.
-        value: ${{ jobs.build.outputs.version }}
-
-permissions:
-  actions: read
-  contents: write
-
-concurrency:
-  group: swift-release-${{ github.repository }}
-  cancel-in-progress: false
+        required: true
 
 jobs:
-  mode:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      dry_run: ${{ steps.release_info.outputs.dry_run }}
-      version: ${{ steps.date.outputs.version }}
-    steps:
-      - name: "🧑‍💻 Checkout"
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: date
-        uses: $/.github/actions/app-version
-        with:
-          release: ${{ !inputs.macos_preflight && (inputs.force && 'force' || 'auto') || '' }}
-      - name: "🏷️ Release Mode"
-        id: release_info
-        shell: sh
-        env:
-          PUBLISH: ${{ steps.date.outputs.release }}
-          PREFLIGHT: ${{ inputs.macos_preflight }}
-          TRIGGER: ${{ github.event_name }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          UPDATE_PUBLIC_KEY: ${{ inputs.macos_update_public_key }}
-        run: |
-          set -eu
-          dry_run=true
-          if [ "$PREFLIGHT" = true ]; then
-            if [ "$TRIGGER" != workflow_dispatch ] || [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
-              printf 'Signed preflight requires a manual run on the default branch.\n' >&2
-              exit 1
-            fi
-            if [ -z "$UPDATE_PUBLIC_KEY" ]; then
-              printf 'Signed preflight requires a configured Sparkle update key.\n' >&2
-              exit 1
-            fi
-            dry_run=false
-          elif [ "$PUBLISH" = true ]; then
-            dry_run=false
-          fi
-          {
-            printf 'dry_run=%s\n' "${dry_run}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'dry_run=%s\n' "${dry_run}"
+  plan:
+    uses: ./.github/workflows/wc_app_plan.yml
+    with:
+      mode: ${{ inputs.mode }}
+      force: ${{ inputs.force }}
 
   build:
-    needs: mode
-    if: needs.mode.outputs.dry_run == 'false'
+    needs: plan
+    if: needs.plan.outputs.mode != ''
     uses: ./.github/workflows/wc_swift_build_common.yml
     with:
       ref: ${{ github.sha }}
-      version: ${{ needs.mode.outputs.version }}
-      dry_run: false
+      version: ${{ needs.plan.outputs.version }}
+      dry_run: ${{ needs.plan.outputs.mode == 'snapshot' }}
       upload_artifact: true
       macos_update_public_key: ${{ inputs.macos_update_public_key }}
-      macos_preflight: ${{ inputs.macos_preflight }}
+      macos_preflight: ${{ needs.plan.outputs.mode == 'preflight' }}
     secrets: inherit
 
   macos-upgrade:
     needs: build
-    if: inputs.macos_preflight
+    if: inputs.mode == 'preflight'
     runs-on: macos-latest
     timeout-minutes: 12
     permissions:
@@ -189,69 +92,17 @@ jobs:
           path: ${{ runner.temp }}/upgrade-proof
           retention-days: 7
 
-  candidate:
-    needs: build
-    if: needs.build.outputs.dry_run == 'false' && inputs.app_store_bundle_id != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      actions: read
-    outputs:
-      build: ${{ steps.lookup.outputs.build }}
-    steps:
-      - uses: $/.github/actions/store-candidate/setup
-      - id: lookup
-        uses: $/.github/actions/store-candidate
-        with:
-          bundle_id: ${{ inputs.app_store_bundle_id }}
-          version: ${{ needs.build.outputs.version }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-          API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-      - if: steps.lookup.outputs.build != ''
-        run: echo "Found eligible Apple build ${{ steps.lookup.outputs.build }} for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-
-  app_store_package:
-    needs: [build, candidate]
-    if: inputs.macos_preflight == false && needs.candidate.outputs.build == ''
-    uses: ./.github/workflows/wc_macos_app_store.yml
+  delivery:
+    needs: [plan, build, macos-upgrade]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (inputs.mode != 'preflight' || needs.macos-upgrade.result == 'success')
+    uses: ./.github/workflows/wc_app_delivery.yml
     with:
+      mode: ${{ needs.plan.outputs.mode }}
+      version: ${{ needs.plan.outputs.version }}
       app_name: ${{ inputs.app_store_app_name }}
       bundle_id: ${{ inputs.app_store_bundle_id }}
-      ref: ${{ github.sha }}
-      version: ${{ needs.build.outputs.version }}
-    secrets: inherit
-
-  app_store_upload:
-    needs: app_store_package
-    if: needs.app_store_package.result == 'success'
-    uses: ./.github/workflows/wc_macos_app_store_upload.yml
-    with:
-      app_name: ${{ inputs.app_store_app_name }}
-    secrets: inherit
-
-  release:
-    needs:
-      - build
-      - candidate
-      - app_store_package
-      - app_store_upload
-    if: >-
-      always() &&
-      !inputs.macos_preflight &&
-      needs.build.result == 'success' &&
-      needs.build.outputs.dry_run == 'false' &&
-      (inputs.app_store_bundle_id == '' ||
-       (needs.candidate.result == 'success' &&
-        (needs.candidate.outputs.build != '' || needs.app_store_upload.result == 'success')))
-    uses: ./.github/workflows/wc_github_create_release.yml
-    with:
       artifact_name: build-workspace
-      artifact_path: dist
-      commit_sha: ${{ needs.build.outputs.commit_sha }}
       release_notes_prefix: ${{ inputs.release_notes_prefix }}
-      version: ${{ needs.build.outputs.version }}
-    secrets:
-      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    secrets: inherit

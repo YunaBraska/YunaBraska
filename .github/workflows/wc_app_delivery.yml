@@ -1,0 +1,133 @@
+name: Deliver app
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      app_name:
+        type: string
+        required: true
+      bundle_id:
+        type: string
+        required: true
+      artifact_name:
+        type: string
+        required: true
+      ios:
+        description: Include the universal iPhone and iPad build.
+        type: boolean
+      prebuilt:
+        description: Native qualification already supplied signed Store artifacts with its own build numbers.
+        type: boolean
+      release_notes_file:
+        type: string
+      release_notes_prefix:
+        type: string
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    outputs:
+      macos: ${{ steps.macos.outputs.build }}
+      ios: ${{ steps.ios.outputs.build }}
+    steps:
+      - name: Require a planned delivery on the default branch
+        env:
+          MODE: ${{ inputs.mode }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+          case "$MODE:$GITHUB_EVENT_NAME" in
+            snapshot:push|snapshot:workflow_dispatch|release:workflow_dispatch|preflight:workflow_dispatch) ;;
+            *) exit 1 ;;
+          esac
+      - if: inputs.mode != 'snapshot' && !inputs.prebuilt
+        uses: $/.github/actions/store-candidate/setup
+      - id: macos
+        if: inputs.mode != 'snapshot' && !inputs.prebuilt
+        uses: $/.github/actions/store-candidate
+        with:
+          platform: MAC_OS
+          bundle_id: ${{ inputs.bundle_id }}
+          version: ${{ inputs.version }}
+        env: &apple
+          GH_TOKEN: ${{ github.token }}
+          API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      - id: ios
+        if: inputs.mode != 'snapshot' && !inputs.prebuilt && inputs.ios
+        uses: $/.github/actions/store-candidate
+        with:
+          platform: IOS
+          bundle_id: ${{ inputs.bundle_id }}
+          version: ${{ inputs.version }}
+        env: *apple
+
+  macos:
+    needs: candidate
+    if: inputs.mode != 'preflight' && !inputs.prebuilt && needs.candidate.outputs.macos == ''
+    uses: ./.github/workflows/wc_macos_app_store.yml
+    with:
+      app_name: ${{ inputs.app_name }}
+      bundle_id: ${{ inputs.bundle_id }}
+      version: ${{ inputs.version }}
+      ref: ${{ github.sha }}
+    secrets: inherit
+
+  upload-macos:
+    needs: [candidate, macos]
+    if: >-
+      !cancelled() && needs.candidate.result == 'success' && inputs.mode != 'preflight' &&
+      needs.candidate.outputs.macos == '' && (inputs.prebuilt || needs.macos.result == 'success')
+    uses: ./.github/workflows/wc_macos_app_store_upload.yml
+    with:
+      app_name: ${{ inputs.app_name }}
+    secrets: inherit
+
+  ios:
+    needs: candidate
+    if: inputs.mode != 'preflight' && !inputs.prebuilt && inputs.ios && needs.candidate.outputs.ios == ''
+    uses: ./.github/workflows/wc_ios_app_store.yml
+    with:
+      app_name: ${{ inputs.app_name }}
+      bundle_id: ${{ inputs.bundle_id }}
+      version: ${{ inputs.version }}
+      ref: ${{ github.sha }}
+    secrets: inherit
+
+  upload-ios:
+    needs: [candidate, ios]
+    if: >-
+      !cancelled() && needs.candidate.result == 'success' && inputs.mode != 'preflight' &&
+      inputs.ios && needs.candidate.outputs.ios == '' && (inputs.prebuilt || needs.ios.result == 'success')
+    uses: ./.github/workflows/wc_macos_app_store_upload.yml
+    with:
+      app_name: ${{ inputs.app_name }}
+      artifact_name: ios-app-store-package
+      artifact_extension: ipa
+    secrets: inherit
+
+  release:
+    needs: [candidate, upload-macos, upload-ios]
+    if: >-
+      !cancelled() && inputs.mode == 'release' && needs.candidate.result == 'success' &&
+      (needs.candidate.outputs.macos != '' || needs.upload-macos.result == 'success') &&
+      (!inputs.ios || needs.candidate.outputs.ios != '' || needs.upload-ios.result == 'success')
+    uses: ./.github/workflows/wc_github_create_release.yml
+    with:
+      artifact_name: ${{ inputs.artifact_name }}
+      commit_sha: ${{ github.sha }}
+      release_notes_file: ${{ inputs.release_notes_file }}
+      release_notes_prefix: ${{ inputs.release_notes_prefix }}
+      version: ${{ inputs.version }}
+    secrets:
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}

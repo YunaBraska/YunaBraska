@@ -5,7 +5,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
-      - .github/workflows/wc_apple_testflight.yml
+      - .github/workflows/wc_app_plan.yml
+      - .github/workflows/wc_app_delivery.yml
       - .github/workflows/wc_ios_app_store.yml
       - .github/workflows/wc_macos_app_store.yml
       - .github/workflows/wc_macos_app_store_upload.yml

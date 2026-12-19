@@ -33,7 +33,7 @@ def candidate(env):
                if run["head_sha"] == env["GITHUB_SHA"] and run["head_branch"] == "main"
                and run["event"] in ("push", "workflow_dispatch") and run["conclusion"] == "success"
                and run["path"] == ".github/workflows/build-merge.yml"
-               and any(w["path"].startswith("YunaBraska/YunaBraska/.github/workflows/wc_apple_testflight.yml@")
+               and any(w["path"].startswith("YunaBraska/YunaBraska/.github/workflows/wc_app_delivery.yml@")
                        for w in run.get("referenced_workflows", []))}
     if not numbers:
         return ""
@@ -44,7 +44,7 @@ def candidate(env):
         raise SystemExit("Cannot verify the intended App Store Connect app.")
     builds = apple_get(env, "builds", {
         "filter[app]": apps[0]["id"], "filter[version]": ",".join(sorted(numbers)),
-        "filter[preReleaseVersion.version]": env["VERSION"], "filter[preReleaseVersion.platform]": "MAC_OS",
+        "filter[preReleaseVersion.version]": env["VERSION"], "filter[preReleaseVersion.platform]": env["PLATFORM"],
         "fields[builds]": "version,processingState,buildAudienceType,expired,usesNonExemptEncryption",
     })
     matches = []
