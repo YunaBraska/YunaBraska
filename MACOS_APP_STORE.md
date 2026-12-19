@@ -83,7 +83,9 @@ Every participating repository needs these Base64 values. They are Store-specifi
 | `MACOS_APP_STORE_CERTIFICATE_PASSWORD` | Shared PKCS#12 password for both Store certificates. |
 | `MACOS_APP_STORE_PROFILE` | Provisioning profile for that product's Store identifier. |
 
-Never commit certificates, profiles, passwords, signing identities, or API keys. The shared `apple-signing` action imports the app and installer certificates into one private keychain. The workflow passes that keychain to `productsign`. The app adapter must pass it to `codesign` too, including nested frameworks. Update the adapter before updating its workflow reference. Cleanup removes the job keychain and profile without replacing the user's keychain search list.
+Never commit certificates, profiles, passwords, signing identities, or API keys. The shared `apple-signing` action imports the app and installer certificates into one private keychain. The workflow passes that keychain to `productsign`. The app adapter must pass it to `codesign` too, including nested frameworks. Update the adapter before updating its workflow reference.
+
+On GitHub-hosted Macs, the action adds the job keychain to the search list so `codesign` can find the certificate. Cleanup removes the keychain, its entry and the profile. The default keychain stays unchanged. On local and self-hosted Macs the action leaves the search list alone. If `codesign` reports `no identity found` there, run the signed build on a GitHub-hosted Mac.
 
 The upload workflow reuses the existing notarization API key. It is already an App Store Connect Team API key and is authorized for both notarization and Store uploads. Do not create duplicate upload-only secrets.
 

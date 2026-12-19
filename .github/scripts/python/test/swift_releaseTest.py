@@ -29,7 +29,7 @@ class SigningScopeTest(unittest.TestCase):
         body = (directory / "import.sh").read_text()
         action = "\n".join(p.read_text() for p in directory.rglob("*.sh"))
         self.assertNotIn("security default-keychain", action)
-        self.assertNotIn("security list-keychains", action)
+        self.assertNotIn("security list-keychains", body)
         for credentials, valid in [({}, True), ({"REQUIRE_NOTARY": "true"}, False), ({"CERTIFICATE": "partial"}, False),
                                    ({"NOTARY_KEY_ID": "id"}, False), ({"CERTIFICATE_PASSWORD": "partial"}, False)]:
             with self.subTest(credentials=credentials), tempfile.TemporaryDirectory() as directory:

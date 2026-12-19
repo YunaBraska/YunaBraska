@@ -59,23 +59,31 @@ jobs:
             export KEYCHAIN="$work/signing.keychain-db"
             trap 'sh "$action/cleanup/clean.sh"' EXIT
             certificate() {
-              /usr/bin/openssl req -new -newkey rsa:2048 -nodes -x509 -days 1 -subj "/CN=$1" \
-                -keyout "$work/key" -out "$work/cert" 2>/dev/null
+              /usr/bin/openssl req -new -key "$work/key" -x509 -days 1 -subj "/CN=$1" \
+                -out "$work/cert" 2>/dev/null
               /usr/bin/openssl pkcs12 -export -in "$work/cert" -inkey "$work/key" \
                 -passout env:CERTIFICATE_PASSWORD -out "$work/test.p12"
               base64 < "$work/test.p12"
             }
+            # A single private key can back both distribution certificates.
+            /usr/bin/openssl genrsa -out "$work/key" 2048 2>/dev/null
             CERTIFICATE=$(certificate Application)
             export CERTIFICATE
             if [ "$DISTRIBUTION" = macos ]; then
               INSTALLER_CERTIFICATE=$(certificate Installer)
               export INSTALLER_CERTIFICATE
+              sh "$action/keychain.sh" "$KEYCHAIN"
+              test "$default" = "$(security default-keychain -d user)"
+              security list-keychains -d user | grep -Fq "\"$KEYCHAIN\""
+              security dump-keychain -a "$KEYCHAIN" | grep -Fq /usr/bin/productsign
+            else
+              RUNNER_ENVIRONMENT=self-hosted sh "$action/keychain.sh" "$KEYCHAIN"
+              unchanged
             fi
-            sh "$action/keychain.sh" "$KEYCHAIN"
+            security dump-keychain -a "$KEYCHAIN" | grep -Fq /usr/bin/codesign
             test ! -f "$work/cert.p12"
             security find-certificate -c Application "$KEYCHAIN" >/dev/null
             if [ "$DISTRIBUTION" = macos ]; then security find-certificate -c Installer "$KEYCHAIN" >/dev/null; fi
-            unchanged
             sh "$action/cleanup/clean.sh"
             trap - EXIT
             test ! -e "$work"
