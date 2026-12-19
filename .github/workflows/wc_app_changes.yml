@@ -3,20 +3,33 @@ name: App build scope
 on:
   workflow_call:
     inputs:
+      source:
+        description: Jekyll site directory
+        type: string
+        default: docs/Page
       checks:
         description: Optional job names and matching paths, one job per line.
         type: string
         default: ''
     outputs:
+      preview:
+        description: Result of the selected site preview
+        value: ${{ jobs.pages.result }}
       required:
         description: JSON list of the jobs required for this change.
         value: ${{ jobs.scope.outputs.required }}
 
 permissions:
   contents: read
+  pages: read
 
 jobs:
+  draft:
+    if: github.event.pull_request.draft
+    uses: ./.github/workflows/wc_draft.yml
+
   scope:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -37,3 +50,10 @@ jobs:
       - name: Check shipped language catalogs
         if: github.event_name == 'pull_request' && contains(fromJSON(steps.diff.outputs.required), 'build')
         uses: $/.github/actions/app-languages
+
+  pages:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.required || '[]'), 'pages')
+    uses: ./.github/workflows/wc_build_pages.yml
+    with:
+      source: ${{ inputs.source }}

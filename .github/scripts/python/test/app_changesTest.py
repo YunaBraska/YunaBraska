@@ -68,13 +68,18 @@ class AppChangesTest(unittest.TestCase):
             (["pages", "build"], ["success", "success"], True),
             (["pages", "build"], ["success", "skipped"], False),
             (["pages"], ["failure", "skipped"], False),
+            (["pages"], ["skipped", "skipped"], False),
+            (["pages"], [None, "skipped"], False),
+            (["pages", "build"], ["cancelled", "success"], False),
             (["build"], ["skipped", "cancelled"], False),
             (["build", "ui"], ["skipped", "success"], False),
             ([], ["skipped", "skipped"], False),
         ]:
             with self.subTest(required=required, results=results):
-                needs = {"scope": {"result": "success", "outputs": {"required": json.dumps(required)}},
-                         "pages": {"result": results[0]}, "build": {"result": results[1]}}
+                outputs = {"required": json.dumps(required)}
+                if results[0]:
+                    outputs["preview"] = results[0]
+                needs = {"scope": {"result": "success", "outputs": outputs}, "build": {"result": results[1]}}
                 for scope in ("success", "failure"):
                     needs["scope"]["result"] = scope
                     result = subprocess.run([sys.executable, ACTIONS / "app-check/check.py"],

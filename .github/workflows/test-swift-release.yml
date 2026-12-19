@@ -23,6 +23,7 @@ on:
       - .github/workflows/wc_app_changes.yml
       - .github/scripts/python/test/app_changesTest.py
       - .github/workflows/wc_product_pages.yml
+      - .github/workflows/wc_build_pages.yml
       - .github/product-pages/check-listing.py
       - .github/scripts/python/test/store_listingTest.py
       - .github/actions/store-candidate/**
