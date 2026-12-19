@@ -45,7 +45,8 @@ class StoreCandidateTest(unittest.TestCase):
         else:
             self.assertEqual(url.hostname, "api.appstoreconnect.apple.com")
             token = req.get_header("Authorization").removeprefix("Bearer ")
-            jwt.decode(token, self.key.public_key(), algorithms=["ES256"], audience="appstoreconnect-v1")
+            claims = jwt.decode(token, self.key.public_key(), algorithms=["ES256"], audience="appstoreconnect-v1")
+            self.assertEqual(claims["scope"], [f"GET {url.path}?{url.query}"])
             if url.path == "/v1/apps":
                 self.assertEqual(params["filter[bundleId]"], ["org.example.app"])
                 data = {"data": [{"id": "42", "attributes": {"bundleId": "org.example.app"}}]}
@@ -100,7 +101,10 @@ class StoreCandidateTest(unittest.TestCase):
                 self.assertEqual(self.output.getvalue(), "")
 
     def test_service_failure_does_not_authorize_an_upload(self):
-        with patch.object(self, "request", side_effect=HTTPError("test", 503, "offline", {}, None)):
-            with self.assertRaises(SystemExit):
-                self.resolve()
-        self.assertEqual(self.output.getvalue(), "")
+        for host, service in (("api.github.com", "GitHub"), ("api.appstoreconnect.apple.com", "App Store Connect")):
+            error = HTTPError(f"https://{host}/private", 403, "denied", {}, None)
+            with self.subTest(host=host), patch.object(self, "request", side_effect=error):
+                with self.assertRaisesRegex(SystemExit, f"{service} HTTP 403") as failure:
+                    self.resolve()
+                self.assertNotIn("private", str(failure.exception))
+                self.assertEqual(self.output.getvalue(), "")

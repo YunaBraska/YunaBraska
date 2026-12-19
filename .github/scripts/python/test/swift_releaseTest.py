@@ -125,8 +125,11 @@ class CanonicalReleaseTest(unittest.TestCase):
                     self.assertEqual(output.read_text(), "dry_run=false\n")
                 else:
                     self.assertFalse(output.exists())
-        self.assertIn("inputs.macos_preflight == false &&", workflow.split("\n  candidate:\n")[1].split("\n  app_store_package:")[0])
-        self.assertIn("needs: [build, candidate]\n    if: needs.candidate.outputs.build == ''", workflow)
+        candidate, package = workflow.split("\n  candidate:\n")[1].split("\n  app_store_package:")
+        self.assertNotIn("inputs.macos_preflight", candidate)
+        self.assertIn("inputs.app_store_bundle_id != ''", candidate)
+        self.assertIn("if: inputs.macos_preflight == false && needs.candidate.outputs.build == ''", package)
+        self.assertIn("needs: app_store_package\n    if: needs.app_store_package.result == 'success'", package)
         self.assertIn("needs.candidate.result == 'success'", workflow)
         self.assertIn("needs.candidate.outputs.build != '' || needs.app_store_upload.result == 'success'", workflow)
         self.assertIn("!inputs.macos_preflight &&", workflow.split("\n  release:\n")[1])

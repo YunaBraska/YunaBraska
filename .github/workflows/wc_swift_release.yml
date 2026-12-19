@@ -9,7 +9,7 @@ on:
         default: false
         type: boolean
       macos_preflight:
-        description: Test a signed direct update without publishing anything.
+        description: Test the signed update and check for a matching Store build without publishing.
         default: false
         type: boolean
       release_notes_prefix:
@@ -191,7 +191,7 @@ jobs:
 
   candidate:
     needs: build
-    if: inputs.macos_preflight == false && needs.build.outputs.dry_run == 'false' && inputs.app_store_bundle_id != ''
+    if: needs.build.outputs.dry_run == 'false' && inputs.app_store_bundle_id != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -211,11 +211,11 @@ jobs:
           API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
       - if: steps.lookup.outputs.build != ''
-        run: echo "Reusing Apple build ${{ steps.lookup.outputs.build }} for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Found eligible Apple build ${{ steps.lookup.outputs.build }} for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
   app_store_package:
     needs: [build, candidate]
-    if: needs.candidate.outputs.build == ''
+    if: inputs.macos_preflight == false && needs.candidate.outputs.build == ''
     uses: ./.github/workflows/wc_macos_app_store.yml
     with:
       app_name: ${{ inputs.app_store_app_name }}
