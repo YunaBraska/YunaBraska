@@ -17,6 +17,8 @@ def product_file(path):
     if path == "docs/Page/_data/oauth.yml" or path.startswith("docs/third-party/"):
         return True
     ignored = {".github", "docs", "test", "tests", "spec", "specs", "example", "examples", "benchmark", "benchmarks"}
+    if item.parent == PurePosixPath("scripts") and item.name.startswith("test-"):
+        return False
     return (not any(part.lower() in ignored for part in item.parts[:-1])
             and not item.name.startswith(("README", "LICENSE"))
             and item.name not in {".editorconfig", ".gitignore"} and item.suffix.lower() != ".md")

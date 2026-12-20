@@ -57,12 +57,19 @@ exit "$STATUS"
     def test_only_product_changes_release_unless_forced(self):
         self.assertEqual(self.decide()["release"], "true")
         self.git("tag", "2024.2.29")
-        for file in ("Tests/AppTests.swift", "docs/Page/index.md", "docs/Page/_config.yml", ".github/workflows/release.yml", "README.md"):
+        for file in ("Tests/AppTests.swift", "scripts/test-package.sh", "scripts/test-native-store-packaging.cjs",
+                     "docs/Page/index.md", "docs/Page/_config.yml", ".github/workflows/release.yml", "README.md"):
             self.change(file)
         self.assertEqual(self.decide()["release"], "false")
         self.assertEqual(self.decide("force")["release"], "true")
         self.git("mv", "Sources/app.swift", "docs/old.md")
         self.git("commit", "-qm", "remove code")
+        self.assertEqual(self.decide()["release"], "true")
+
+    def test_packaging_script_still_releases_alongside_tests(self):
+        self.git("tag", "2024.2.29")
+        self.change("scripts/test-package.sh")
+        self.change("scripts/package.sh")
         self.assertEqual(self.decide()["release"], "true")
 
     def test_shipping_inputs_and_invalid_historical_tags(self):
