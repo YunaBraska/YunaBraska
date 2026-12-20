@@ -73,6 +73,13 @@ def signed_identity(app):
     return metadata, details
 
 
+def check_update_keys(current, candidate, staged, same_certificate):
+    require(current and candidate == (staged or current), "Unexpected Sparkle key")
+    if staged:
+        require(current != staged and same_certificate,
+                "A Sparkle rotation requires a different key and the same Developer ID certificate")
+
+
 def check_profile(profile, identifier, *, seed):
     fixture = json.loads(profile.read_text())
     values = fixture["values"]
@@ -124,9 +131,15 @@ def upgrade(baseline, candidate, profile, report):
         old, old_signature = signed_identity(installed)
         new, new_signature = signed_identity(expected)
         identifier = old["CFBundleIdentifier"]
-        require(identifier == new["CFBundleIdentifier"] and old["SUPublicEDKey"] == new["SUPublicEDKey"],
-                "The update changes bundle or Sparkle key identity")
+        require(identifier == new["CFBundleIdentifier"], "The update changes bundle identity")
         require(old_signature["TeamIdentifier"] == new_signature["TeamIdentifier"], "The Developer ID team changed")
+        staged = os.environ.get("MACOS_UPDATE_NEXT_PUBLIC_KEY", "")
+        same_certificate = False
+        if staged:
+            for app, prefix in ((installed, "old"), (expected, "new")):
+                run("codesign", "--display", f"--extract-certificates={root / prefix}", app)
+            same_certificate = (root / "old0").read_bytes() == (root / "new0").read_bytes()
+        check_update_keys(old["SUPublicEDKey"], new["SUPublicEDKey"], staged, same_certificate)
         version = new["CFBundleVersion"]
         require(tuple(map(int, version.split("."))) > tuple(map(int, old["CFBundleVersion"].split("."))),
                 "The candidate must be newer than the last stable package")

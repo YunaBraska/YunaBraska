@@ -36,9 +36,15 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       dry_run: ${{ needs.plan.outputs.mode == 'snapshot' }}
       upload_artifact: true
-      macos_update_public_key: ${{ inputs.macos_update_public_key }}
+      macos_update_public_key: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY || inputs.macos_update_public_key }}
       macos_preflight: ${{ needs.plan.outputs.mode == 'preflight' }}
-    secrets: inherit
+    secrets:
+      MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+      MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+      MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+      MACOS_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && 'MACOS_UPDATE_NEXT_PRIVATE_KEY' || 'MACOS_UPDATE_PRIVATE_KEY'] }}
 
   macos-upgrade:
     needs: build
@@ -80,6 +86,8 @@ jobs:
           gh release download "$tag" --dir "$root" --pattern "$asset"
       - name: Install update and verify the existing profile
         shell: sh
+        env:
+          MACOS_UPDATE_NEXT_PUBLIC_KEY: ${{ vars.MACOS_UPDATE_NEXT_PUBLIC_KEY }}
         run: |
           set -eu
           python3 workflows/.github/scripts/macos/sparkle-upgrade.py \
