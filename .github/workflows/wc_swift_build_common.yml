@@ -44,6 +44,8 @@ on:
         required: false
       MACOS_UPDATE_PRIVATE_KEY:
         required: false
+      MACOS_UPDATE_BRIDGE_KEY:
+        required: false
     outputs:
       commit_sha:
         description: Commit SHA.
@@ -166,7 +168,28 @@ jobs:
           MACOS_UPDATE_PRIVATE_KEY: ${{ inputs.dry_run == false && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
           MACOS_UPDATE_PUBLIC_KEY: ${{ inputs.dry_run == false && inputs.macos_update_public_key || '' }}
           MACOS_UPDATE_DOWNLOAD_URL_PREFIX: ${{ inputs.macos_preflight && 'http://127.0.0.1:8765/' || '' }}
+          MACOS_UPDATE_BRIDGE_SIGNER: ${{ inputs.macos_preflight && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && format('{0}/sign_update', runner.temp) || '' }}
         run: sh scripts/package.sh "${{ steps.version_info.outputs.version }}"
+
+      - name: Sign the bridge feed for installed clients
+        if: inputs.macos_preflight && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY
+        shell: sh
+        env:
+          BRIDGE_KEY: ${{ secrets.MACOS_UPDATE_BRIDGE_KEY }}
+        run: |
+          set -eu
+          test -n "$BRIDGE_KEY"
+          signer="$RUNNER_TEMP/sign_update"
+          test -x "$signer" && test ! -L "$signer" || exit 1
+          cp dist/appcast.xml dist/appcast-v2.xml
+          printf '%s' "$BRIDGE_KEY" | "$signer" --ed-key-file - --disable-signing-warning dist/appcast.xml
+          printf '%s' "$BRIDGE_KEY" | "$signer" --ed-key-file - --verify dist/appcast.xml
+          if test -f dist/SHA256SUMS; then
+            cd dist
+            sed -i '' '/  appcast\.xml$/d' SHA256SUMS
+            shasum -a 256 appcast.xml appcast-v2.xml >> SHA256SUMS
+            shasum -a 256 -c SHA256SUMS
+          fi
 
       - name: "🔍 Check Packages"
         shell: sh

@@ -67,6 +67,16 @@ The app package owns its Sparkle integration. It embeds the public key and feed 
 
 The normal release workflow accepts `macos_preflight: true` only on a manual run of the default branch. It uses the same signing and notarization steps as a release. GitHub publication and both Apple Store jobs are skipped. The package script uses `MACOS_UPDATE_DOWNLOAD_URL_PREFIX` when set to sign a feed for the local test server without changing the app bundle or signed update payload.
 
+For a key rotation, stage `MACOS_UPDATE_NEXT_PRIVATE_KEY` and its matching
+`MACOS_UPDATE_NEXT_PUBLIC_KEY` only after updating the package script. The
+preflight app reads `appcast-v2.xml`. Copy the resolved Sparkle `sign_update`
+tool to `MACOS_UPDATE_BRIDGE_SIGNER` when set. The shared job signs the original
+feed with the current key. Both feeds must reference the same notarized disk
+image. The installed app must upgrade under the same Developer ID certificate.
+This test cannot switch production keys or publish its loopback feed.
+Keep the old key until the real bridge release and its signed feed have been
+verified. Later releases must preserve that exact public feed for older clients.
+
 The disposable runner installs the previous stable Sparkle package, seeds the fixture at `.github/macos-upgrade-profile.json`, and accepts Sparkle's native update prompt. The check requires a new process after installation, the candidate's signature and code hash, and the same stored preferences after relaunch. The fixture has a `values` object with real product preferences. Without `file` it targets the bundle's UserDefaults domain. For a JSON profile, `file` is relative to the runner account's `Library` directory. Only synthetic non-secret preferences belong in the fixture. The report proves the upgrade and persistence, not hardware permission behavior.
 
 ## Homebrew

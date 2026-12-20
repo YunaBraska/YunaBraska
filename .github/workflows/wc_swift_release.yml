@@ -45,6 +45,7 @@ jobs:
       MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
       MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
       MACOS_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && 'MACOS_UPDATE_NEXT_PRIVATE_KEY' || 'MACOS_UPDATE_PRIVATE_KEY'] }}
+      MACOS_UPDATE_BRIDGE_KEY: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
 
   macos-upgrade:
     needs: build

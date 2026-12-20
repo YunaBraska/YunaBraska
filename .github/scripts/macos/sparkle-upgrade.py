@@ -80,6 +80,14 @@ def check_update_keys(current, candidate, staged, same_certificate):
                 "A Sparkle rotation requires a different key and the same Developer ID certificate")
 
 
+def check_bridge(directory, old_url, new_url):
+    require(old_url.endswith("/appcast.xml") and new_url == old_url.removesuffix(FEED) + "appcast-v2.xml",
+            "The bridge must move the app to its new signed feed")
+    previous = asset_name(directory / FEED, loopback=True)
+    require(previous.endswith(".dmg") and previous == asset_name(directory / "appcast-v2.xml", loopback=True),
+            "Both signed feeds must deliver the same disk image")
+
+
 def check_profile(profile, identifier, *, seed):
     fixture = json.loads(profile.read_text())
     values = fixture["values"]
@@ -136,6 +144,9 @@ def upgrade(baseline, candidate, profile, report):
         staged = os.environ.get("MACOS_UPDATE_NEXT_PUBLIC_KEY", "")
         same_certificate = False
         if staged:
+            check_bridge(candidate, old["SUFeedURL"], new["SUFeedURL"])
+            for setting in ("SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction"):
+                require(not old.get(setting) or new.get(setting) is True, f"Rotation disabled {setting}")
             for app, prefix in ((installed, "old"), (expected, "new")):
                 run("codesign", "--display", f"--extract-certificates={root / prefix}", app)
             same_certificate = (root / "old0").read_bytes() == (root / "new0").read_bytes()
@@ -163,6 +174,9 @@ def upgrade(baseline, candidate, profile, report):
         proof = {"from": old["CFBundleShortVersionString"], "to": new["CFBundleShortVersionString"],
                  "from_build": old["CFBundleVersion"], "to_build": version, "payload_sha256": digest,
                  "sparkle_install": "passed", "relaunch": "passed", "saved_preferences": "passed"}
+        if staged:
+            proof["key_rotation"] = "passed"
+            proof["same_developer_certificate"] = same_certificate
         (report / "result.json").write_text(json.dumps(proof, indent=2) + "\n")
         print(json.dumps(proof))
 
