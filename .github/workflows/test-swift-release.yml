@@ -21,6 +21,7 @@ on:
       - .github/workflows/wc_github_create_release.yml
       - .github/workflows/test-swift-release.yml
       - .github/scripts/python/test/swift_releaseTest.py
+      - .github/scripts/macos/sparkle-upgrade.py
       - .github/workflows/wc_swift_build_common.yml
       - .github/workflows/wc_app_changes.yml
       - .github/scripts/python/test/app_changesTest.py

@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,25 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[4]
+
+
+class SparkleTransitionTest(unittest.TestCase):
+    def test_only_the_staged_key_can_replace_a_key_under_the_same_certificate(self):
+        check = runpy.run_path(str(ROOT / ".github/scripts/macos/sparkle-upgrade.py"))["check_update_keys"]
+        for staged, candidate, same_cert, accepted in (
+            ("", "current", False, True),
+            ("", "other", True, False),
+            ("next", "current", True, False),
+            ("next", "other", True, False),
+            ("next", "next", False, False),
+            ("next", "next", True, True),
+        ):
+            with self.subTest(staged=staged, candidate=candidate, same_cert=same_cert):
+                if accepted:
+                    check("current", candidate, staged, same_cert)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        check("current", candidate, staged, same_cert)
 
 
 class SigningScopeTest(unittest.TestCase):
