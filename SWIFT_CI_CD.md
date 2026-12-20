@@ -32,60 +32,13 @@ Release detection ignores documentation, tests, examples, and `.github`. It rele
 
 Snapshots never create GitHub tags, GitHub releases, Sparkle feeds, or Homebrew updates. Their snapshot coordinate is reused and the package files are retained as a one-day Actions artifact. An app can opt into a separate [internal TestFlight upload](IOS_APP_STORE.md) after its successful main snapshot. This does not submit a public Store version. For a documentation-only PR, `wc_app_changes.yml` skips the native build job without filtering out the required workflow. Missing comparison data triggers the normal build.
 
-Reusable workflows declare the smallest permission ceiling needed by their nested jobs: `contents: read` for the build, and `actions: read` plus `contents: write` for the release. A caller may reduce that ceiling but cannot raise it; this is required for reusable workflows that call another reusable workflow.
-
-The source repository can provide its existing `RELEASE_TOKEN` through `secrets: inherit`. The release wrapper explicitly forwards it to GitHub publication, where it replaces `github.token` for release lookup, creation, asset upload, publication and failure cleanup. Artifact downloads continue to use `github.token`. A configured token that fails authentication is not silently replaced with another identity.
-
-Use a publisher credential with repository access and `workflow` scope for a classic token, or Contents write and Workflows write permissions for a fine-grained token or GitHub App. This is required when the tested commit's `.github/workflows` differs from the default branch, including when `main` moves during a build. GitHub's built-in token cannot obtain Workflows write permission. Without `RELEASE_TOKEN`, ordinary releases retain the built-in-token behavior, but historical workflow targets can fail with 403/404. Increasing the repository's default workflow permissions does not resolve that limitation. See [GitHub release authentication](https://docs.github.com/en/rest/releases/releases#create-a-release).
+Use the [shared app publisher](GITHUB_RELEASES.md#app-publication) for releases. Builds and uploads use read access to repository contents. Only the final release job creates a short-lived write token.
 
 The publisher regression runs the actual publication shell against a simulated GitHub CLI boundary, including credential rejection and upload cleanup. Run it with `python3 -m unittest discover -s .github/scripts/python/test -p swift_releaseTest.py -v`. It does not validate the value, expiry or access of a repository secret. Credential rotation remains the repository owner's responsibility.
 
 ## Reuse
 
-```yaml
-# build-pr.yml
-permissions:
-  contents: read
-
-jobs:
-  build:
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_swift_build_common.yml@<FULL_COMMIT_SHA>
-    with:
-      ref: ${{ github.event.pull_request.head.sha }}
-    secrets: inherit
-```
-
-```yaml
-# build-merge.yml
-permissions:
-  contents: read
-
-jobs:
-  snapshot:
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_swift_snapshot.yml@<FULL_COMMIT_SHA>
-    with:
-      ref: ${{ github.sha }}
-```
-
-```yaml
-# release.yml
-# yuna-release: true
-permissions:
-  actions: read
-  contents: write
-
-jobs:
-  release:
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_swift_release.yml@<FULL_COMMIT_SHA>
-    with:
-      force: ${{ inputs.force }}
-      macos_update_public_key: ${{ vars.MACOS_UPDATE_PUBLIC_KEY }}
-      release_notes_prefix: |
-        ## Compatibility
-
-        - Requires macOS 14 or later.
-    secrets: inherit
-```
+Pin the reusable [Swift workflow](.github/workflows/wc_swift_release.yml) to the same full commit SHA in `build-merge.yml` and `release.yml`. Use `mode: snapshot` for merges. Map the manual `macos_preflight` input to `preflight` when checked and `release` otherwise. Forward the app name, bundle ID and public update key in both callers. Grant `actions: read` and `contents: read`. Never pass signing secrets to untrusted pull requests.
 
 `scripts/check.sh` is the repository's test entrypoint. `scripts/package.sh "${VERSION}"` must create the ZIP and DMG in `dist/`. The common workflow deliberately has no packaging knobs.
 

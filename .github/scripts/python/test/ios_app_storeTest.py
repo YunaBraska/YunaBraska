@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[4]
 class IosAppStoreWorkflowTest(unittest.TestCase):
     def test_preflight_has_no_upload_and_release_waits_for_each_platform(self):
         workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
-        self.assertNotIn("contents: write", workflow)
+        self.assertNotRegex(workflow, r"(?m)^\s*contents: write")
         self.assertNotIn("gh release", workflow)
         release = workflow.split("\n  release:\n")[1]
         self.assertIn("!cancelled() && inputs.mode == 'release' && needs.candidate.result == 'success'", release)
