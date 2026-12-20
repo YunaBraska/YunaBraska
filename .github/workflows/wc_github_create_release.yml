@@ -46,105 +46,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: "📥 Download Release Assets"
-        if: inputs.artifact_name != ''
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: $/.github/actions/github-release
         with:
-          name: ${{ inputs.artifact_name }}
-          path: ${{ inputs.artifact_path }}
-          github-token: ${{ inputs.run_id != '' && inputs.run_id != github.run_id && github.token || '' }}
-          run-id: ${{ inputs.run_id || github.run_id }}
-
-      - name: "🏷️ GitHub Release [${{ inputs.version }}]"
-        shell: sh
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_ARTIFACT_NAME: ${{ inputs.artifact_name }}
-          RELEASE_ASSET_DIR: ${{ inputs.artifact_path }}
-          RELEASE_NOTES_FILE: ${{ inputs.release_notes_file }}
-          RELEASE_NOTES_PREFIX: ${{ inputs.release_notes_prefix }}
-          RELEASE_VERSION: ${{ inputs.version }}
-          SOURCE_REVISION: ${{ inputs.commit_sha }}
-        run: |
-          set -eu
-          printf '%s\n' "${RELEASE_VERSION}" | grep -Eq '^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' || {
-            printf 'Release version must be valid SemVer: %s\n' "${RELEASE_VERSION}" >&2
-            exit 2
-          }
-          case "${RELEASE_VERSION}" in
-            *-[sS][nN][aA][pP][sS][hH][oO][tT]*)
-              printf '%s\n' 'Snapshots are packages, never GitHub releases.' >&2
-              exit 2
-              ;;
-          esac
-
-          notes_path=''
-          if [ -n "${RELEASE_NOTES_FILE}" ]; then
-            notes_path="${RELEASE_ASSET_DIR}/${RELEASE_NOTES_FILE}"
-            test -f "${notes_path}"
-            test -z "${RELEASE_NOTES_PREFIX}"
-          fi
-          asset_count=0
-          if [ -n "${RELEASE_ARTIFACT_NAME}" ]; then
-            test -d "${RELEASE_ASSET_DIR}"
-            for artifact in "${RELEASE_ASSET_DIR}"/*; do
-              [ -f "${artifact}" ] || continue
-              [ "${artifact}" = "${notes_path}" ] && continue
-              asset_count=$((asset_count + 1))
-            done
-            test "${asset_count}" -gt 0
-          else
-            test -z "${RELEASE_NOTES_FILE}"
-          fi
-
-          created=false
-          tag_existed=false
-          cleanup() {
-            status=$?
-            if [ "${status}" -ne 0 ] && [ "${created}" = true ]; then
-              if [ "${tag_existed}" = true ]; then
-                gh release delete "${RELEASE_VERSION}" --repo "${GH_REPO}" --yes || true
-              else
-                gh release delete "${RELEASE_VERSION}" --repo "${GH_REPO}" --yes --cleanup-tag || true
-              fi
-            fi
-            exit "${status}"
-          }
-          trap cleanup 0
-          if gh release view "${RELEASE_VERSION}" --repo "${GH_REPO}" >/dev/null 2>&1; then
-            printf 'GitHub release already exists for %s\n' "${RELEASE_VERSION}"
-            exit 0
-          fi
-          if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_VERSION}" >/dev/null 2>&1; then
-            tag_existed=true
-          fi
-
-          set -- "${RELEASE_VERSION}" --repo "${GH_REPO}" --target "${SOURCE_REVISION}" --title "${RELEASE_VERSION}" --draft --latest=false
-          if [ -n "${notes_path}" ]; then
-            set -- "$@" --notes-file "${notes_path}"
-          else
-            if [ -n "${RELEASE_NOTES_PREFIX}" ]; then
-              set -- "$@" --notes "${RELEASE_NOTES_PREFIX}"
-            fi
-            set -- "$@" --generate-notes
-          fi
-          case "${RELEASE_VERSION}" in
-            *-*) set -- "$@" --prerelease ;;
-          esac
-          gh release create "$@"
-          created=true
-          if [ "${asset_count}" -gt 0 ]; then
-            set --
-            for artifact in "${RELEASE_ASSET_DIR}"/*; do
-              [ -f "${artifact}" ] || continue
-              [ "${artifact}" = "${notes_path}" ] && continue
-              set -- "$@" "${artifact}"
-            done
-            gh release upload "${RELEASE_VERSION}" "$@" --repo "${GH_REPO}" --clobber
-          fi
-          case "${RELEASE_VERSION}" in
-            *-*) gh release edit "${RELEASE_VERSION}" --repo "${GH_REPO}" --draft=false --prerelease --latest=false ;;
-            *) gh release edit "${RELEASE_VERSION}" --repo "${GH_REPO}" --draft=false --latest ;;
-          esac
-          trap - 0
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+          artifact_name: ${{ inputs.artifact_name }}
+          artifact_path: ${{ inputs.artifact_path }}
+          commit_sha: ${{ inputs.commit_sha }}
+          release_notes_file: ${{ inputs.release_notes_file }}
+          release_notes_prefix: ${{ inputs.release_notes_prefix }}
+          run_id: ${{ inputs.run_id }}
+          version: ${{ inputs.version }}

@@ -154,15 +154,29 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/wc_app_delivery.yml", workflow)
         self.assertIn("artifact_name: build-workspace", workflow)
 
-    def publish(self, custom_token="", historical=False, fail_upload=False, existing_tag=False, version=VERSION,
+    def test_only_the_release_job_can_request_a_single_repository_token(self):
+        workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
+        other, release = workflow.split("\n  release:\n")
+        self.assertNotIn("RELEASE_APP_PRIVATE_KEY", other)
+        self.assertNotIn("RELEASE_TOKEN", workflow)
+        for expected in ("inputs.mode == 'release'", "name: app-release", "deployment: false",
+                         "uses: actions/create-github-app-token@", "client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}",
+                         "private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
+                         "repositories: ${{ github.event.repository.name }}",
+                         "permission-contents: write", "permission-workflows: write"):
+            self.assertIn(expected, release)
+        self.assertNotIn("skip-token-revoke", release)
+
+    def publish(self, custom_token=None, historical=False, fail_upload=False, existing_tag=False, version=VERSION,
                 assets=True, notes_file="", notes_prefix=""):
-        caller = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
-        publisher = (ROOT / ".github/workflows/wc_github_create_release.yml").read_text()
-        release_job = caller.split("\n  release:\n", 1)[1]
-        forwarded = re.search(r"^      RELEASE_TOKEN: \$\{\{ secrets.RELEASE_TOKEN \}\}$", release_job, re.MULTILINE)
+        workflow = "wc_github_create_release.yml" if custom_token is None else "wc_app_delivery.yml"
+        caller = (ROOT / ".github/workflows" / workflow).read_text()
+        publication = caller.split("uses: $/.github/actions/github-release\n", 1)[1]
+        publisher = (ROOT / ".github/actions/github-release/action.yml").read_text()
         values = {
             "github.token": "github-token",
-            "secrets.RELEASE_TOKEN": custom_token if forwarded else "",
+            "secrets.RELEASE_TOKEN": "",
+            "steps.publisher.outputs.token": custom_token,
             "github.repository": "example/app",
             "inputs.artifact_name": "build-workspace" if assets else "",
             "inputs.artifact_path": "dist",
@@ -177,11 +191,12 @@ class CanonicalReleaseTest(unittest.TestCase):
                 return next((values[key.strip()] for key in match[1].split("||") if values[key.strip()]), "")
             return re.sub(r"\$\{\{ (.*?) \}\}", expression, value)
 
-        step = publisher.split('      - name: "🏷️ GitHub Release', 1)[1]
-        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        values["inputs.token"] = render(re.search(r"(?m)^ +token: (.+)$", publication)[1])
+        step = publisher.split('    - name: "🏷️ GitHub Release', 1)[1]
+        script = textwrap.dedent(step.split("      run: |\n", 1)[1])
         environment = {"PATH": os.environ["PATH"]}
-        if "        env:\n" in step:
-            block = step.split("        env:\n", 1)[1].split("        run:", 1)[0]
+        if "      env:\n" in step:
+            block = step.split("      env:\n", 1)[1].split("      run:", 1)[0]
             for line in block.splitlines():
                 key, value = line.strip().split(": ", 1)
                 environment[key] = render(value)
@@ -210,7 +225,12 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertNotIn("expired-token", result.stdout + result.stderr)
         return result, state
 
-    def test_historical_revision_uses_existing_publisher_token(self):
+    def test_missing_installation_token_does_not_use_the_default_token(self):
+        result, state = self.publish("")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["calls"], [])
+
+    def test_historical_revision_uses_installation_token(self):
         result, state = self.publish("publisher-token", historical=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(state["published"])

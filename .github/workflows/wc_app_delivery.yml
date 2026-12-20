@@ -122,12 +122,27 @@ jobs:
       !cancelled() && inputs.mode == 'release' && needs.candidate.result == 'success' &&
       (needs.candidate.outputs.macos != '' || needs.upload-macos.result == 'success') &&
       (!inputs.ios || needs.candidate.outputs.ios != '' || needs.upload-ios.result == 'success')
-    uses: ./.github/workflows/wc_github_create_release.yml
-    with:
-      artifact_name: ${{ inputs.artifact_name }}
-      commit_sha: ${{ github.sha }}
-      release_notes_file: ${{ inputs.release_notes_file }}
-      release_notes_prefix: ${{ inputs.release_notes_prefix }}
-      version: ${{ inputs.version }}
-    secrets:
-      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment:
+      name: app-release
+      deployment: false
+    steps:
+      - id: publisher
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
+      - uses: $/.github/actions/github-release
+        with:
+          token: ${{ steps.publisher.outputs.token }}
+          artifact_name: ${{ inputs.artifact_name }}
+          commit_sha: ${{ github.sha }}
+          release_notes_file: ${{ inputs.release_notes_file }}
+          release_notes_prefix: ${{ inputs.release_notes_prefix }}
+          version: ${{ inputs.version }}
