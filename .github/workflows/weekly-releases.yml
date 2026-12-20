@@ -180,7 +180,7 @@ jobs:
           echo "runs=$(jq -sc . "$RUNNER_TEMP/runs")" >> "$GITHUB_OUTPUT"
           test "${failures}" -eq 0
 
-  homebrew:
+  distribute:
     needs: release
     permissions:
       contents: read
@@ -189,6 +189,7 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        continue-on-error: true
         with:
           repository: YunaBraska/homebrew-tap
           persist-credentials: false
@@ -196,34 +197,60 @@ jobs:
             Casks
             Formula
       - id: notify
-        name: Sync the tap as soon as a watched stable release appears
+        name: Sync Homebrew on publication and submit successful Monday packages to Microsoft
         shell: sh
         env:
           GH_TOKEN: ${{ secrets.BOT_TOKEN }}
           RUNS: ${{ needs.release.outputs.runs }}
         run: |
           set -eu
+          failed=0
           git grep -h -E '^[[:space:]]*# yuna-release:' -- Casks Formula |
             awk '{print $3}' | sort -u > "$RUNNER_TEMP/packages"
-          test -s "$RUNNER_TEMP/packages"
+          if [ ! -s "$RUNNER_TEMP/packages" ]; then
+            echo "::error::Homebrew tap unavailable. Continuing with Microsoft Store releases."
+            failed=1
+          fi
           printf '%s' "$RUNS" | jq -r --rawfile packages "$RUNNER_TEMP/packages" \
-            '.[] | select(.[0] as $repo | $packages | split("\n") | index($repo)) | @tsv' > "$RUNNER_TEMP/pending"
+            --arg trigger "$GITHUB_EVENT_NAME:$GITHUB_RUN_ATTEMPT" '
+            .[] | .[0] as $repo |
+            ($packages | split("\n") | index($repo) != null) as $tap |
+            ($trigger == "schedule:1" and ($repo == "YunaBraska/podlord" or $repo == "YunaBraska/SquadSpeak")) as $store |
+            select($tap or $store) | . + [$tap, $store] | @tsv' > "$RUNNER_TEMP/pending"
           while [ -s "$RUNNER_TEMP/pending" ]; do
             : > "$RUNNER_TEMP/next"
             sync=false
-            while read -r repo previous id; do
-              state=$(gh api "repos/$repo/actions/runs/$id" --jq .status)
+            while read -r repo previous id tap store; do
+              run=$(gh api "repos/$repo/actions/runs/$id" --jq '(.conclusion // "pending") + ":" + .head_sha')
               tag=$(gh release list --repo "$repo" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // "none"')
               if [ "$tag" != none ] && [ "$tag" != "$previous" ]; then
-                echo "$repo: $tag"
-                sync=true
-              elif [ "$state" != completed ]; then
-                echo "$repo $previous $id" >> "$RUNNER_TEMP/next"
+                if [ "$tap" = true ]; then sync=true; tap=false; fi
+              elif [ "${run%%:*}" != pending ]; then
+                continue
+              fi
+
+              # Windows builds its MSIX after the GitHub release is visible.
+              if [ "${run%%:*}" = pending ]; then
+                if [ "$tap" = true ] || [ "$store" = true ]; then
+                  echo "$repo $previous $id $tap $store" >> "$RUNNER_TEMP/next"
+                fi
+                continue
+              fi
+              [ "$store" = true ] && [ "${run%%:*}" = success ] || continue
+              published=$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" \
+                --jq 'any(.jobs[]; (.name | endswith("release / release")) and .conclusion == "success")')
+              [ "$published" = true ] || continue
+              sha=$(gh api "repos/$repo/commits/$tag" --jq .sha)
+              if [ "$sha" != "${run#*:}" ] || ! gh workflow run store-submission.yml --repo "$GITHUB_REPOSITORY" --ref main \
+                -f product="${repo#*/}" -f platform=WINDOWS -f version="$tag" -f submit=true; then
+                echo "::error::Check the Microsoft Store handoff for $repo $tag (run $id)."
+                failed=1
               fi
             done < "$RUNNER_TEMP/pending"
             if [ "$sync" = true ]; then
-              gh workflow run update.yml --repo YunaBraska/homebrew-tap --ref main -f dry_run=false
+              gh workflow run update.yml --repo YunaBraska/homebrew-tap --ref main -f dry_run=false || failed=1
             fi
             mv "$RUNNER_TEMP/next" "$RUNNER_TEMP/pending"
             if [ -s "$RUNNER_TEMP/pending" ]; then sleep 60; fi
           done
+          exit "$failed"

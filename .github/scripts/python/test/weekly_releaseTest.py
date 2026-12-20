@@ -25,14 +25,23 @@ case "$*" in
   *contents/.github/workflows?ref=main*) echo '.github/workflows/release.yml' ;;
   *weekly-releases.yml/runs*) echo 11 ;;
   *actions/runs/11/jobs*) printf '%s\\n' "$PRIOR" ;;
-  "release list --repo YunaBraska/podlord "*) printf '%s\\n' "$TAG" ;;
+  "release list --repo YunaBraska/podlord "*|"release list --repo YunaBraska/SquadSpeak "*) printf '%s\\n' "$TAG" ;;
   *actions/workflows/release.yml/dispatches*) echo 42 ;;
-  *actions/runs/42*) echo completed ;;
+  *actions/runs/42/jobs*) echo "${PUBLISHED:-true}" ;;
+  *actions/runs/42*)
+    if [ "$WAIT" = yes ] && [ ! -f waited ]; then touch waited; echo pending:abc
+    else echo "${STATE:-success}:abc"; fi ;;
+  *commits/*) echo "${COMMIT:-abc}" ;;
+  "workflow run store-submission.yml "*"-f product=podlord "*) exit "${STORE_EXIT:-0}" ;;
+  "workflow run store-submission.yml "*"-f product=SquadSpeak "*) exit 0 ;;
   "workflow run update.yml --repo YunaBraska/homebrew-tap --ref main -f dry_run=false") exit 0 ;;
   *) exit 2 ;;
 esac
 """)
         gh.chmod(0o700)
+        sleep = self.root / "sleep"
+        sleep.write_text("#!/bin/sh\ntest -f waited && test ! -f slept && touch slept\n")
+        sleep.chmod(0o700)
 
     def step(self, name, **env):
         code = subprocess.check_output(["ruby", "-ryaml", "-e",
@@ -43,7 +52,8 @@ esac
                                    "GITHUB_OUTPUT": str(self.out), "RUNNER_TEMP": str(self.root),
                                    "GITHUB_REPOSITORY": "YunaBraska/YunaBraska", "GITHUB_REPOSITORY_OWNER": "YunaBraska",
                                    "GITHUB_EVENT_NAME": "schedule",
-                                   "GH_TOKEN": "fixture", "GITHUB_RUN_ID": "99", **env})
+                                   "GH_TOKEN": "fixture", "GITHUB_RUN_ID": "99", "GITHUB_RUN_ATTEMPT": "1", **env},
+                              timeout=10)
 
     def test_only_first_scheduled_dispatch_runs_and_manual_preview_still_works(self):
         for event, previous, decision in [("schedule", "false", "true"), ("schedule", "true", "false"),
@@ -52,16 +62,67 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.out.read_text().splitlines()[-1], "dispatch=" + decision)
 
-    def test_only_newly_published_versions_notify_the_tap(self):
+    def tap(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         (self.root / "Casks").mkdir()
         (self.root / "Casks/podlord.rb").write_text("  # yuna-release: YunaBraska/podlord\n")
         subprocess.run(["git", "add", "Casks"], cwd=self.root, check=True)
+
+    def test_only_newly_published_versions_notify_the_tap(self):
+        self.tap()
         for tag, count in [("2026.12.8", 0), ("2026.12.15", 1)]:
-            result = self.step("notify", TAG=tag, RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42],
-                                                                   ["YunaBraska/other", "none", 43]]))
+            result = self.step("notify", GITHUB_EVENT_NAME="workflow_dispatch", TAG=tag,
+                               RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42],
+                                                ["YunaBraska/other", "none", 43]]))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.calls.read_text().count("workflow run"), count)
+
+    def test_monday_notifies_tap_immediately_and_store_once_after_success(self):
+        self.tap()
+        result = self.step("notify", WAIT="yes", TAG="2026.12.15",
+                           RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42]]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls.read_text()
+        self.assertEqual(calls.count("workflow run update.yml"), 1)
+        self.assertEqual(calls.count("workflow run store-submission.yml"), 1)
+        self.assertLess(calls.index("workflow run update.yml"), calls.rindex("actions/runs/42"))
+        self.assertIn("-f product=podlord -f platform=WINDOWS -f version=2026.12.15 -f submit=true", calls)
+
+    def test_store_does_not_depend_on_a_tap_entry(self):
+        self.tap()
+        result = self.step("notify", TAG="2026.12.15",
+                           RUNS=json.dumps([["YunaBraska/SquadSpeak", "2026.12.8", 42]]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls.read_text()
+        self.assertIn("-f product=SquadSpeak -f platform=WINDOWS", calls)
+        self.assertNotIn("workflow run update.yml", calls)
+
+    def test_missing_tap_reports_failure_without_blocking_a_store_release(self):
+        result = self.step("notify", TAG="2026.12.15",
+                           RUNS=json.dumps([["YunaBraska/SquadSpeak", "2026.12.8", 42]]))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.calls.exists())
+        self.assertIn("-f product=SquadSpeak -f platform=WINDOWS", self.calls.read_text())
+
+    def test_failed_dispatch_reports_failure_without_dropping_other_updates(self):
+        self.tap()
+        result = self.step("notify", STORE_EXIT="1", TAG="2026.12.15",
+                           RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42],
+                                            ["YunaBraska/SquadSpeak", "2026.12.8", 42]]))
+        self.assertNotEqual(result.returncode, 0)
+        calls = self.calls.read_text()
+        self.assertEqual(calls.count("workflow run store-submission.yml"), 2)
+        self.assertEqual(calls.count("workflow run update.yml"), 1)
+
+    def test_store_skips_failed_unpublished_unrelated_unchanged_and_replayed_runs(self):
+        self.tap()
+        for overrides in [{"STATE": "failure"}, {"STATE": "cancelled"}, {"PUBLISHED": "false"},
+                          {"TAG": "2026.12.8"}, {"GITHUB_RUN_ATTEMPT": "2"}, {"COMMIT": "another"}]:
+            with self.subTest(overrides=overrides):
+                result = self.step("notify", RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42]]),
+                                   **{"TAG": "2026.12.15", **overrides})
+                self.assertNotIn("store-submission.yml", self.calls.read_text())
+                self.assertEqual(result.returncode == 0, "COMMIT" not in overrides, result.stderr)
 
     def test_preview_never_dispatches_and_real_batch_records_the_run_id(self):
         (self.root / "releases.tsv").write_text("YunaBraska/podlord\tmain\t.github/workflows/release.yml\n")

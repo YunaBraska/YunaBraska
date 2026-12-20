@@ -109,16 +109,24 @@ To publish a single product through the same pipeline, run
 on main with the exact repository name, for example `podlord`. Preview first,
 then turn off `dry_run` to dispatch. The literal `*` selects the whole batch.
 
-The central weekly dispatcher watches only the dispatched runs with an entry in
-the tap. A single Linux job checks once per minute for new stable releases,
-coalesces publications and dispatches the tap updater. Its four-hour limit does
-not cancel or repeat a product build. Direct releases outside this batch and
-missed notifications are reconciled at 20:37 UTC daily.
+One Linux job watches dispatched releases once per minute. For products listed
+in the tap, it starts the tap updater as soon as new stable releases appear.
+The tap also reconciles direct releases and missed notifications at 20:37 UTC.
 
 The tap is the only writer. Its scoped token creates a content-addressed update
 branch and a PR. The updater calls the normal formula CI read-only on the exact
 commit and merges its own PR only on success and an unchanged base and head.
 It never imports the central bot credential or waits for Monday maintenance.
+
+## Microsoft Store updates
+
+On the first attempt of a scheduled Monday run, PodLord and SquadSpeak also
+trigger [Microsoft Store submission](GITHUB_RELEASES.md#send-an-existing-release-to-a-store).
+The dispatcher waits for the full release to succeed, including the MSIX build,
+and matches the new tag to the run's commit. The separate Store run reports the
+submission result. A manual dispatch or rerun never automatically submits.
+If the four-hour watch expires, the build continues. Check Partner Center and
+the Store run before submitting a missed update manually.
 
 ## Homebrew asset contract
 
