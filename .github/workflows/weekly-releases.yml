@@ -5,6 +5,11 @@ on:
     - cron: '17 10,16 * * 1'
   workflow_dispatch:
     inputs:
+      repository:
+        description: Repository name without owner, or * for all eligible projects.
+        type: string
+        required: true
+        default: '*'
       dry_run:
         description: Dry run.
         required: true
@@ -53,7 +58,10 @@ jobs:
           sparse-checkout: .github/actions/app-version
           persist-credentials: false
       - name: "🔎 Discover"
+        id: discover
         if: steps.due.outputs.dispatch == 'true'
+        env:
+          TARGET: ${{ inputs.repository }}
         shell: sh
         run: |
           set -eu
@@ -66,6 +74,9 @@ jobs:
             --jq '.[] | select(.isArchived == false and .isFork == false and .defaultBranchRef != null) | [.nameWithOwner, .defaultBranchRef.name] | @tsv' > "$RUNNER_TEMP/repos"
           test -s "$RUNNER_TEMP/repos"
           while IFS="$(printf '\t')" read -r repository default_branch; do
+            if [ "$GITHUB_EVENT_NAME" != schedule ] && [ "$TARGET" != '*' ] && [ "$repository" != "$organization/$TARGET" ]; then
+              continue
+            fi
             if ! workflow_paths=$(gh api "repos/${repository}/contents/.github/workflows?ref=${default_branch}" --jq '.[] | select(.type == "file") | select((.name | endswith(".yml")) or (.name | endswith(".yaml"))) | .path' 2>/dev/null); then
               continue
             fi
@@ -89,6 +100,10 @@ jobs:
               mv "${next_releases_file}" "${releases_file}"
             fi
           done < "$RUNNER_TEMP/repos"
+          if [ ! -s "$releases_file" ]; then
+            echo "::error::No matching repository with one stable release workflow."
+            exit 1
+          fi
 
       - name: Dispatch releases
         id: dispatch
