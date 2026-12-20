@@ -19,8 +19,8 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
         self.assertEqual([line.strip() for line in lookup.splitlines() if "if:" in line], [
             "- if: inputs.mode == 'release'",
             "if: inputs.mode == 'release'",
-            "if: inputs.mode == 'release' && inputs.ios",
         ])
+        self.assertIn("IOS: ${{ inputs.ios }}", lookup)
 
     def test_preflight_has_no_upload_and_release_waits_for_each_platform(self):
         workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()

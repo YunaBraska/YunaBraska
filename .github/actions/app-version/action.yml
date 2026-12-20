@@ -27,10 +27,4 @@ runs:
         RELEASE_REQUEST: ${{ inputs.release }}
         GH_TOKEN: ${{ inputs.release && github.token || '' }}
         VERSION: ${{ inputs.version }}
-      run: |
-        set -eu
-        if [ -z "$VERSION" ]; then
-          python3 "$GITHUB_ACTION_PATH/version.py" >> "$GITHUB_OUTPUT"
-        else
-          python3 "$GITHUB_ACTION_PATH/version.py" "$VERSION" >> "$GITHUB_OUTPUT"
-        fi
+      run: python3 "$GITHUB_ACTION_PATH/version.py" ${VERSION:+"$VERSION"} >> "$GITHUB_OUTPUT"

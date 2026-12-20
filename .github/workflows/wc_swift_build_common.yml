@@ -37,10 +37,10 @@ jobs:
     env:
       SIGNED: ${{ inputs.mode == 'release' || inputs.mode == 'preflight' }}
     steps:
-      - name: "🧑‍💻 Checkout [${{ inputs.ref }}]"
+      - name: "🧑‍💻 Checkout"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.ref || inputs.mode == 'check' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - id: date_info
