@@ -20,6 +20,9 @@ class WeeklyRelease(unittest.TestCase):
         gh.write_text("""#!/bin/sh
 echo "$*" >> "$CALLS"
 case "$*" in
+  "repo list "*) printf 'YunaBraska/Sentrio\\tmain\\nYunaBraska/podlord\\tmain\\n' ;;
+  *contents/.github/workflows/release.yml*) echo '# yuna-release: true' ;;
+  *contents/.github/workflows?ref=main*) echo '.github/workflows/release.yml' ;;
   *weekly-releases.yml/runs*) echo 11 ;;
   *actions/runs/11/jobs*) printf '%s\\n' "$PRIOR" ;;
   "release list --repo YunaBraska/podlord "*) printf '%s\\n' "$TAG" ;;
@@ -38,7 +41,8 @@ esac
         return subprocess.run(["sh", "-eu", "-c", code], cwd=self.root, capture_output=True, text=True,
                               env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "CALLS": str(self.calls),
                                    "GITHUB_OUTPUT": str(self.out), "RUNNER_TEMP": str(self.root),
-                                   "GITHUB_REPOSITORY": "YunaBraska/YunaBraska", "GITHUB_EVENT_NAME": "schedule",
+                                   "GITHUB_REPOSITORY": "YunaBraska/YunaBraska", "GITHUB_REPOSITORY_OWNER": "YunaBraska",
+                                   "GITHUB_EVENT_NAME": "schedule",
                                    "GH_TOKEN": "fixture", "GITHUB_RUN_ID": "99", **env})
 
     def test_only_first_scheduled_dispatch_runs_and_manual_preview_still_works(self):
@@ -66,3 +70,12 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.calls.read_text().count("/dispatches"), len(runs))
             self.assertEqual(json.loads(self.out.read_text().splitlines()[-1].removeprefix("runs=")), runs)
+
+    def test_exact_product_or_no_dispatch_on_typo(self):
+        for requested, count in [("podlord", 1), ("podlorrd", 0), ("*", 2), ("", 0)]:
+            result = self.step("discover", GITHUB_EVENT_NAME="workflow_dispatch", TARGET=requested)
+            self.assertEqual(result.returncode == 0, count > 0, result.stderr)
+            rows = (self.root / "releases.tsv").read_text().splitlines()
+            self.assertEqual(len(rows), count)
+            if count == 1:
+                self.assertEqual(rows[0].split("\t")[0], "YunaBraska/podlord")

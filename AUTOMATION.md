@@ -104,6 +104,11 @@ workflow revision. Update the product sites’ pins together when these change.
 
 ## Homebrew updates
 
+To publish a single product through the same pipeline, run
+[Weekly Releases](https://github.com/YunaBraska/YunaBraska/actions/workflows/weekly-releases.yml)
+on main with the exact repository name, for example `podlord`. Preview first,
+then turn off `dry_run` to dispatch. The literal `*` selects the whole batch.
+
 The central weekly dispatcher watches only the dispatched runs with an entry in
 the tap. A single Linux job checks once per minute for new stable releases,
 coalesces publications and dispatches the tap updater. Its four-hour limit does
