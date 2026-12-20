@@ -29,6 +29,7 @@ on:
       - .github/product-pages/check-listing.py
       - .github/scripts/python/test/store_listingTest.py
       - .github/actions/store-candidate/**
+      - .github/workflows/store-submission.yml
       - .github/scripts/python/test/store_candidateTest.py
 
 permissions:

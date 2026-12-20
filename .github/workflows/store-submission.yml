@@ -1,0 +1,166 @@
+name: Store submission
+
+on:
+  workflow_dispatch:
+    inputs:
+      product:
+        description: Released product repository
+        type: choice
+        options: [Sentrio, pearch_ha, issuelight, podlord, SquadSpeak, Viamiora]
+        required: true
+      platform:
+        description: Store platform
+        type: choice
+        options: [MAC_OS, IOS, WINDOWS]
+        required: true
+      version:
+        description: Exact current stable release (YYYY.M.D)
+        required: true
+        type: string
+      apple_build:
+        description: Selected Apple build number for submission, optional for preview
+        type: string
+      submit:
+        description: Send this update to the store for review
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-${{ inputs.product }}-${{ inputs.platform }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      bundle: ${{ steps.lookup.outputs.bundle }}
+      artifact: ${{ steps.lookup.outputs.artifact }}
+      run: ${{ steps.lookup.outputs.run }}
+      product: ${{ steps.lookup.outputs.product }}
+      identity: ${{ steps.lookup.outputs.identity }}
+    steps:
+      - id: lookup
+        name: Resolve the signed release and its store identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+          PRODUCT: ${{ inputs.product }}
+          VERSION: ${{ inputs.version }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          [[ "$PRODUCT" =~ ^(Sentrio|pearch_ha|issuelight|podlord|SquadSpeak|Viamiora)$ ]]
+          [[ "$VERSION" =~ ^20[0-9]{2}\.[1-9][0-9]?\.[1-9][0-9]?$ ]]
+          repo="repos/YunaBraska/$PRODUCT"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = "$VERSION"
+          sha=$(gh api "$repo/commits/$VERSION" --jq .sha)
+          product_file() {
+            gh api "$repo/contents/$1?ref=$sha" -H 'Accept: application/vnd.github.raw+json'
+          }
+          if [[ "$PLATFORM" == WINDOWS ]]; then
+            product=$(product_file docs/Page/_config.yml | sed -n 's|^microsoft_store_url: https://apps\.microsoft\.com/detail/\([A-Z0-9]*\)$|\1|p')
+            identity=$(product_file .github/workflows/windows-store.yml | awk '$1 == "identity:" {print $2}')
+            [[ "$product" =~ ^[A-Z0-9]{12}$ && "$identity" =~ ^[A-Za-z0-9.-]+$ ]]
+            name="microsoft-store-msix-$VERSION-x64"
+            runs=$(gh api "$repo/actions/workflows/release.yml/runs?branch=main&event=workflow_dispatch&status=success&head_sha=$sha" --jq '.workflow_runs | map(.id)')
+            id=$(gh api "$repo/actions/artifacts?name=$name" | jq -er --argjson runs "$runs" --arg sha "$sha" '
+              [.artifacts[] | select(.expired == false and .workflow_run.head_sha == $sha)
+               | select(.workflow_run.id as $id | $runs | index($id))]
+              | if length == 1 then .[0] | [.id, .workflow_run.id] | @tsv else error("Expected one unexpired stable MSIX artifact") end')
+            read -r artifact run <<< "$id"
+            gh api "$repo/actions/runs/$run/jobs?per_page=100" | jq -e 'any(.jobs[]; (.name | endswith("release / release")) and .conclusion == "success")'
+            printf 'artifact=%s\nrun=%s\nproduct=%s\nidentity=%s\n' "$artifact" "$run" "$product" "$identity" >> "$GITHUB_OUTPUT"
+          else
+            bundle=$(product_file docs/app-store/metadata.md | awk -F'`' '/^\| Bundle ID \| / {print $2}')
+            [[ "$bundle" =~ ^berlin\.yuna\.[a-z0-9]+$ ]]
+            echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
+          fi
+
+  apple:
+    needs: release
+    if: inputs.platform == 'MAC_OS' || inputs.platform == 'IOS'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          sparse-checkout: .github/actions/store-candidate
+          persist-credentials: false
+      - uses: ./.github/actions/store-candidate/setup
+      - name: Check the prepared review and submit only the confirmed build
+        env:
+          API_KEY: ${{ secrets.APPLE_REVIEW_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_REVIEW_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.APPLE_REVIEW_KEY }}
+          BUNDLE_ID: ${{ needs.release.outputs.bundle }}
+          PLATFORM: ${{ inputs.platform }}
+          VERSION: ${{ inputs.version }}
+          EXPECTED_BUILD: ${{ inputs.apple_build }}
+          SUBMIT: ${{ inputs.submit }}
+        run: |
+          test -n "$API_KEY" && test -n "$API_ISSUER" && test -n "$API_PRIVATE_KEY" || {
+            echo "::error::Configure the dedicated Apple review credentials first."
+            exit 1
+          }
+          "$STORE_PYTHON" -I .github/actions/store-candidate/review.py
+
+  windows:
+    needs: release
+    if: inputs.platform == 'WINDOWS'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          repository: YunaBraska/${{ inputs.product }}
+          github-token: ${{ secrets.BOT_TOKEN }}
+          run-id: ${{ needs.release.outputs.run }}
+          artifact-ids: ${{ needs.release.outputs.artifact }}
+          path: candidate
+      - name: Verify the tested package without executing it
+        id: package
+        env:
+          VERSION: ${{ inputs.version }}
+          IDENTITY: ${{ needs.release.outputs.identity }}
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem candidate -File -Recurse -Filter *.msix)
+          if ($files.Count -ne 1) { throw 'Expected one MSIX.' }
+          $zip = [IO.Compression.ZipFile]::OpenRead($files[0].FullName)
+          try {
+            $manifest = [xml]::new()
+            $manifest.Load($zip.GetEntry('AppxManifest.xml').Open())
+            $identity = $manifest.Package.Identity
+            if ($identity.Name -cne $env:IDENTITY -or $identity.Version -ne "$env:VERSION.0" -or $identity.ProcessorArchitecture -ne 'x64') {
+              throw 'Wrong product, version or architecture.'
+            }
+            Write-Host "Verified $env:IDENTITY $env:VERSION"
+            "path=$($files[0].FullName)" >> $env:GITHUB_OUTPUT
+          } finally { $zip.Dispose() }
+      - if: inputs.submit
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+      - name: Submit only an existing product with no pending submission
+        if: inputs.submit
+        shell: pwsh
+        env:
+          PRODUCT_ID: ${{ needs.release.outputs.product }}
+          IDENTITY: ${{ needs.release.outputs.identity }}
+          PACKAGE: ${{ steps.package.outputs.path }}
+          TENANT: ${{ secrets.AZURE_AD_TENANT_ID }}
+          SELLER: ${{ secrets.SELLER_ID }}
+          CLIENT: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$env:TENANT -or !$env:SELLER -or !$env:CLIENT -or !$env:CLIENT_SECRET) { throw 'Missing Partner Center credentials.' }
+          msstore reconfigure --tenantId $env:TENANT --sellerId $env:SELLER --clientId $env:CLIENT --clientSecret $env:CLIENT_SECRET
+          $app = msstore apps get $env:PRODUCT_ID | ConvertFrom-Json
+          if ($app.id -ne $env:PRODUCT_ID -or $app.packageIdentityName -cne $env:IDENTITY -or !$app.lastPublishedApplicationSubmission.id -or $app.pendingApplicationSubmission.id) {
+            throw 'Check product identity, previous publication and pending drafts in Partner Center.'
+          }
+          msstore publish $env:PACKAGE -id $env:PRODUCT_ID

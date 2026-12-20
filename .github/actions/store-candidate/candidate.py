@@ -4,31 +4,42 @@ import os
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+import urllib.request
 
 import jwt
 
 
-def get(url, token):
-    request = Request(url, headers={"Authorization": "Bearer " + token})
-    with urlopen(request, timeout=20) as response:
+def request_json(url, token, body=None):
+    headers = {"Authorization": "Bearer " + token}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, headers=headers, data=body, method="PATCH" if body else "GET")
+    with urllib.request.urlopen(request, timeout=20) as response:
         return json.load(response)
 
 
-def apple_get(env, resource, params):
+def apple(env, resource, params=None, body=None):
     # Apple matches the query filters as well as the path against the token scope.
-    path = f"/v1/{resource}?{urlencode(params)}"
+    path = f"/v1/{resource}" + ("?" + urlencode(params) if params else "")
     now = int(time.time())
     token = jwt.encode({"iss": env["API_ISSUER"], "iat": now, "exp": now + 300, "aud": "appstoreconnect-v1",
-                        "scope": ["GET " + path]},
+                        "scope": [("PATCH " if body else "GET ") + path]},
                        env["API_PRIVATE_KEY"], algorithm="ES256", headers={"kid": env["API_KEY"]})
-    return get("https://api.appstoreconnect.apple.com" + path, token)["data"]
+    return request_json("https://api.appstoreconnect.apple.com" + path, token, body)["data"]
+
+
+def app_id(env):
+    bundle = env["BUNDLE_ID"]
+    apps = apple(env, "apps", {"filter[bundleId]": bundle, "fields[apps]": "bundleId"})
+    if len(apps) != 1 or apps[0]["attributes"]["bundleId"] != bundle:
+        raise SystemExit("Cannot verify the intended App Store Connect app.")
+    return apps[0]["id"]
 
 
 def candidate(env):
     query = urlencode({"branch": "main", "head_sha": env["GITHUB_SHA"], "status": "success", "per_page": 100})
-    runs = get(f"https://api.github.com/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/build-merge.yml/runs?{query}",
-               env["GH_TOKEN"])
+    url = f"https://api.github.com/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/build-merge.yml/runs?{query}"
+    runs = request_json(url, env["GH_TOKEN"])
     numbers = {str(run["id"]) for run in runs["workflow_runs"]
                if run["head_sha"] == env["GITHUB_SHA"] and run["head_branch"] == "main"
                and run["event"] in ("push", "workflow_dispatch") and run["conclusion"] == "success"
@@ -38,12 +49,8 @@ def candidate(env):
     if not numbers:
         return ""
 
-    bundle = env["BUNDLE_ID"]
-    apps = apple_get(env, "apps", {"filter[bundleId]": bundle, "fields[apps]": "bundleId"})
-    if len(apps) != 1 or apps[0]["attributes"]["bundleId"] != bundle:
-        raise SystemExit("Cannot verify the intended App Store Connect app.")
-    builds = apple_get(env, "builds", {
-        "filter[app]": apps[0]["id"], "filter[version]": ",".join(sorted(numbers)),
+    builds = apple(env, "builds", {
+        "filter[app]": app_id(env), "filter[version]": ",".join(sorted(numbers)),
         "filter[preReleaseVersion.version]": env["VERSION"], "filter[preReleaseVersion.platform]": env["PLATFORM"],
         "fields[builds]": "version,processingState,buildAudienceType,expired,usesNonExemptEncryption",
     })
