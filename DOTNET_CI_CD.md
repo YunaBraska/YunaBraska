@@ -82,7 +82,7 @@ jobs:
     secrets: inherit
 ```
 
-The app repository never writes Homebrew. Add the normal release and asset markers to the formula or cask; the tap daily updater opens one `bot/maintenance-homebrew` PR and weekly maintenance merges it when green. See [automation ownership](AUTOMATION.md).
+The tap verifies stable releases and merges its own updates after formula CI passes. See [automation ownership](AUTOMATION.md#homebrew-updates).
 
 ## App Store
 

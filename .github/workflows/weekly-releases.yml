@@ -2,7 +2,7 @@ name: 🏷️ CD · Weekly Releases
 
 on:
   schedule:
-    - cron: '0 16 * * 1'
+    - cron: '17 10,16 * * 1'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -19,18 +19,41 @@ concurrency:
 
 jobs:
   release:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      runs: ${{ steps.dispatch.outputs.runs }}
     permissions:
       contents: read
     env:
       GH_TOKEN: ${{ secrets.BOT_TOKEN }}
     steps:
+      - id: due
+        name: Skip the backup slot once weekly dispatch started
+        shell: sh
+        run: |
+          set -eu
+          test -n "$GH_TOKEN"
+          dispatch=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            monday=$(python3 -Ic 'from datetime import datetime, timezone, timedelta; d=datetime.now(timezone.utc).date(); print(d-timedelta(days=d.weekday()))')
+            prior=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/weekly-releases.yml/runs?event=schedule&created=%3E%3D$monday" \
+              --jq '.workflow_runs[] | select(.status == "completed") | .id')
+            for run in $prior; do
+              started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+                --jq 'any(.jobs[].steps[]?; .name == "Dispatch releases" and .conclusion != "skipped" and .started_at != null)')
+              if [ "$started" = true ]; then dispatch=false; break; fi
+            done
+          fi
+          echo "dispatch=$dispatch" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        if: steps.due.outputs.dispatch == 'true'
         with:
           sparse-checkout: .github/actions/app-version
           persist-credentials: false
       - name: "🔎 Discover"
+        if: steps.due.outputs.dispatch == 'true'
         shell: sh
         run: |
           set -eu
@@ -39,52 +62,48 @@ jobs:
           workflow_file="${RUNNER_TEMP}/workflow.yml"
           : > "${releases_file}"
 
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "BOT_TOKEN is not configured; weekly releases are disabled."
-            exit 0
-          fi
-
           gh repo list "${organization}" --limit 1000 --json nameWithOwner,isArchived,isFork,defaultBranchRef \
-            --jq '.[] | select(.isArchived == false and .isFork == false and .defaultBranchRef != null) | [.nameWithOwner, .defaultBranchRef.name] | @tsv' \
-            | while IFS="$(printf '\t')" read -r repository default_branch; do
-                if ! workflow_paths=$(gh api "repos/${repository}/contents/.github/workflows?ref=${default_branch}" --jq '.[] | select(.type == "file") | select((.name | endswith(".yml")) or (.name | endswith(".yaml"))) | .path' 2>/dev/null); then
-                  continue
-                fi
+            --jq '.[] | select(.isArchived == false and .isFork == false and .defaultBranchRef != null) | [.nameWithOwner, .defaultBranchRef.name] | @tsv' > "$RUNNER_TEMP/repos"
+          test -s "$RUNNER_TEMP/repos"
+          while IFS="$(printf '\t')" read -r repository default_branch; do
+            if ! workflow_paths=$(gh api "repos/${repository}/contents/.github/workflows?ref=${default_branch}" --jq '.[] | select(.type == "file") | select((.name | endswith(".yml")) or (.name | endswith(".yaml"))) | .path' 2>/dev/null); then
+              continue
+            fi
 
-                matches=0
-                for workflow_path in ${workflow_paths}; do
-                  if ! gh api -H 'Accept: application/vnd.github.raw+json' "repos/${repository}/contents/${workflow_path}?ref=${default_branch}" > "${workflow_file}" 2>/dev/null; then
-                    continue
-                  fi
-                  if ! grep -Eq '^[[:space:]]*# yuna-release:[[:space:]]*true[[:space:]]*$' "${workflow_file}"; then
-                    continue
-                  fi
-                  matches=$((matches + 1))
-                  printf '%s\t%s\t%s\n' "${repository}" "${default_branch}" "${workflow_path}" >> "${releases_file}"
-                done
+            matches=0
+            for workflow_path in ${workflow_paths}; do
+              if ! gh api -H 'Accept: application/vnd.github.raw+json' "repos/${repository}/contents/${workflow_path}?ref=${default_branch}" > "${workflow_file}" 2>/dev/null; then
+                continue
+              fi
+              if ! grep -Eq '^[[:space:]]*# yuna-release:[[:space:]]*true[[:space:]]*$' "${workflow_file}"; then
+                continue
+              fi
+              matches=$((matches + 1))
+              printf '%s\t%s\t%s\n' "${repository}" "${default_branch}" "${workflow_path}" >> "${releases_file}"
+            done
 
-                if [ "${matches}" -gt 1 ]; then
-                  echo "Skipping ${repository}: multiple release markers."
-                  next_releases_file="${releases_file}.next"
-                  awk -F "$(printf '\\t')" -v repository="${repository}" '$1 != repository' "${releases_file}" > "${next_releases_file}"
-                  mv "${next_releases_file}" "${releases_file}"
-                fi
-              done
+            if [ "${matches}" -gt 1 ]; then
+              echo "Skipping ${repository}: multiple release markers."
+              next_releases_file="${releases_file}.next"
+              awk -F "$(printf '\\t')" -v repository="${repository}" '$1 != repository' "${releases_file}" > "${next_releases_file}"
+              mv "${next_releases_file}" "${releases_file}"
+            fi
+          done < "$RUNNER_TEMP/repos"
 
-      - name: "🏷️ Release"
+      - name: Dispatch releases
+        id: dispatch
+        if: steps.due.outputs.dispatch == 'true'
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         shell: sh
         run: |
           set -eu
-          dry_run="${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}"
+          dry_run=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$DRY_RUN" = false ]; then dry_run=false; fi
           releases_file="${RUNNER_TEMP}/releases.tsv"
           failures=0
 
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "BOT_TOKEN is not configured; weekly releases are disabled."
-            exit 0
-          fi
-
-          test -f "${releases_file}" || exit 0
+          : > "$RUNNER_TEMP/runs"
           while IFS="$(printf '\t')" read -r repository default_branch workflow_path; do
             release_changed=false
             workflow_file=${workflow_path##*/}
@@ -132,12 +151,64 @@ jobs:
             fi
             if [ "${dry_run}" = "true" ]; then
               echo "Would dispatch ${repository}:${workflow_file}@${default_branch}."
-            elif gh workflow run "${workflow_file}" --repo "${repository}" --ref "${default_branch}"; then
+            elif id=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' "repos/$repository/actions/workflows/$workflow_file/dispatches" \
+                -f ref="$default_branch" --jq .workflow_run_id) && [ -n "$id" ] && [ "$id" != null ]; then
               echo "Dispatched ${repository}:${workflow_file}@${default_branch}."
+              jq -cn --arg repo "$repository" --arg tag "${latest_tag:-none}" --argjson id "$id" \
+                '[$repo, $tag, $id]' >> "$RUNNER_TEMP/runs"
             else
               echo "Could not dispatch ${repository}:${workflow_file}@${default_branch}." >&2
               failures=$((failures + 1))
             fi
           done < "${releases_file}"
 
+          echo "runs=$(jq -sc . "$RUNNER_TEMP/runs")" >> "$GITHUB_OUTPUT"
           test "${failures}" -eq 0
+
+  homebrew:
+    needs: release
+    permissions:
+      contents: read
+    if: "!cancelled() && needs.release.outputs.runs != '' && needs.release.outputs.runs != '[]'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: YunaBraska/homebrew-tap
+          persist-credentials: false
+          sparse-checkout: |
+            Casks
+            Formula
+      - id: notify
+        name: Sync the tap as soon as a watched stable release appears
+        shell: sh
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+          RUNS: ${{ needs.release.outputs.runs }}
+        run: |
+          set -eu
+          git grep -h -E '^[[:space:]]*# yuna-release:' -- Casks Formula |
+            awk '{print $3}' | sort -u > "$RUNNER_TEMP/packages"
+          test -s "$RUNNER_TEMP/packages"
+          printf '%s' "$RUNS" | jq -r --rawfile packages "$RUNNER_TEMP/packages" \
+            '.[] | select(.[0] as $repo | $packages | split("\n") | index($repo)) | @tsv' > "$RUNNER_TEMP/pending"
+          while [ -s "$RUNNER_TEMP/pending" ]; do
+            : > "$RUNNER_TEMP/next"
+            sync=false
+            while read -r repo previous id; do
+              state=$(gh api "repos/$repo/actions/runs/$id" --jq .status)
+              tag=$(gh release list --repo "$repo" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // "none"')
+              if [ "$tag" != none ] && [ "$tag" != "$previous" ]; then
+                echo "$repo: $tag"
+                sync=true
+              elif [ "$state" != completed ]; then
+                echo "$repo $previous $id" >> "$RUNNER_TEMP/next"
+              fi
+            done < "$RUNNER_TEMP/pending"
+            if [ "$sync" = true ]; then
+              gh workflow run update.yml --repo YunaBraska/homebrew-tap --ref main -f dry_run=false
+            fi
+            mv "$RUNNER_TEMP/next" "$RUNNER_TEMP/pending"
+            if [ -s "$RUNNER_TEMP/pending" ]; then sleep 60; fi
+          done
