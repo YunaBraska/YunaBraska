@@ -17,7 +17,6 @@ on:
       - .github/scripts/python/test/app_languagesTest.py
       - .github/scripts/python/test/app_releaseTest.py
       - .github/workflows/wc_swift_release.yml
-      - .github/workflows/wc_swift_create_github_release.yml
       - .github/workflows/wc_github_create_release.yml
       - .github/actions/github-release/**
       - .github/workflows/test-swift-release.yml

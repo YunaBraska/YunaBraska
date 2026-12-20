@@ -38,7 +38,7 @@ The publisher regression runs the actual publication shell against a simulated G
 
 ## Reuse
 
-Pin the reusable [Swift workflow](.github/workflows/wc_swift_release.yml) to the same full commit SHA in `build-merge.yml` and `release.yml`. Use `mode: snapshot` for merges. Map the manual `macos_preflight` input to `preflight` when checked and `release` otherwise. Forward the app name, bundle ID and public update key in both callers. Grant `actions: read` and `contents: read`. Never pass signing secrets to untrusted pull requests.
+Pin the reusable [Swift workflow](.github/workflows/wc_swift_release.yml) to the same full commit SHA in `build-merge.yml` and `release.yml`. Use `mode: snapshot` for merges. Map the manual `macos_preflight` input to `preflight` when checked and `release` otherwise. Forward the app name and bundle ID in both callers. The workflow reads `vars.MACOS_UPDATE_PUBLIC_KEY` from the app repository. PR builds default to `check` and neither sign nor upload. Grant `actions: read` and `contents: read`. Never pass signing secrets to untrusted pull requests.
 
 `scripts/check.sh` is the repository's test entrypoint. `scripts/package.sh "${VERSION}"` must create the ZIP and DMG in `dist/`. The common workflow deliberately has no packaging knobs.
 

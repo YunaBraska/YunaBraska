@@ -56,7 +56,7 @@ runs:
       run: |
         set -eu
         test -n "$GH_TOKEN" || { echo "Missing GitHub release token" >&2; exit 1; }
-        printf '%s\n' "${RELEASE_VERSION}" | grep -Eq '^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' || {
+        printf '%s\n' "${RELEASE_VERSION}" | awk 'NR > 1 || !/^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/ { exit 1 }' || {
           printf 'Release version must be valid SemVer: %s\n' "${RELEASE_VERSION}" >&2
           exit 2
         }
@@ -73,15 +73,15 @@ runs:
           test -f "${notes_path}"
           test -z "${RELEASE_NOTES_PREFIX}"
         fi
-        asset_count=0
+        set --
         if [ -n "${RELEASE_ARTIFACT_NAME}" ]; then
           test -d "${RELEASE_ASSET_DIR}"
           for artifact in "${RELEASE_ASSET_DIR}"/*; do
             [ -f "${artifact}" ] || continue
             [ "${artifact}" = "${notes_path}" ] && continue
-            asset_count=$((asset_count + 1))
+            set -- "$@" "$artifact"
           done
-          test "${asset_count}" -gt 0
+          test "$#" -gt 0
         else
           test -z "${RELEASE_NOTES_FILE}"
         fi
@@ -92,15 +92,15 @@ runs:
           status=$?
           if [ "${status}" -ne 0 ] && [ "${created}" = true ]; then
             if [ "${tag_existed}" = true ]; then
-              gh release delete "${RELEASE_VERSION}" --repo "${GH_REPO}" --yes || true
+              gh release delete "${RELEASE_VERSION}" --yes || true
             else
-              gh release delete "${RELEASE_VERSION}" --repo "${GH_REPO}" --yes --cleanup-tag || true
+              gh release delete "${RELEASE_VERSION}" --yes --cleanup-tag || true
             fi
           fi
           exit "${status}"
         }
         trap cleanup 0
-        if gh release view "${RELEASE_VERSION}" --repo "${GH_REPO}" >/dev/null 2>&1; then
+        if gh release view "${RELEASE_VERSION}" >/dev/null 2>&1; then
           printf 'GitHub release already exists for %s\n' "${RELEASE_VERSION}"
           exit 0
         fi
@@ -108,31 +108,26 @@ runs:
           tag_existed=true
         fi
 
-        set -- "${RELEASE_VERSION}" --repo "${GH_REPO}" --target "${SOURCE_REVISION}" --title "${RELEASE_VERSION}" --draft --latest=false
-        if [ -n "${notes_path}" ]; then
-          set -- "$@" --notes-file "${notes_path}"
-        else
-          if [ -n "${RELEASE_NOTES_PREFIX}" ]; then
-            set -- "$@" --notes "${RELEASE_NOTES_PREFIX}"
+        create_draft() {
+          set -- "$RELEASE_VERSION" --target "$SOURCE_REVISION" --title "$RELEASE_VERSION" --draft --latest=false
+          if [ -n "$notes_path" ]; then
+            set -- "$@" --notes-file "$notes_path"
+          else
+            set -- "$@" --generate-notes
+            if [ -n "$RELEASE_NOTES_PREFIX" ]; then
+              set -- "$@" --notes "$RELEASE_NOTES_PREFIX"
+            fi
           fi
-          set -- "$@" --generate-notes
-        fi
-        case "${RELEASE_VERSION}" in
-          *-*) set -- "$@" --prerelease ;;
-        esac
-        gh release create "$@"
+          case "$RELEASE_VERSION" in *-*) set -- "$@" --prerelease ;; esac
+          gh release create "$@"
+        }
+        create_draft
         created=true
-        if [ "${asset_count}" -gt 0 ]; then
-          set --
-          for artifact in "${RELEASE_ASSET_DIR}"/*; do
-            [ -f "${artifact}" ] || continue
-            [ "${artifact}" = "${notes_path}" ] && continue
-            set -- "$@" "${artifact}"
-          done
-          gh release upload "${RELEASE_VERSION}" "$@" --repo "${GH_REPO}" --clobber
+        if [ "$#" -gt 0 ]; then
+          gh release upload "$RELEASE_VERSION" "$@"
         fi
         case "${RELEASE_VERSION}" in
-          *-*) gh release edit "${RELEASE_VERSION}" --repo "${GH_REPO}" --draft=false --prerelease --latest=false ;;
-          *) gh release edit "${RELEASE_VERSION}" --repo "${GH_REPO}" --draft=false --latest ;;
+          *-*) gh release edit "${RELEASE_VERSION}" --draft=false --prerelease --latest=false ;;
+          *) gh release edit "${RELEASE_VERSION}" --draft=false --latest ;;
         esac
         trap - 0

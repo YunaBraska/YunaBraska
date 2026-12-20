@@ -284,11 +284,17 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertNotIn("--cleanup-tag", state["calls"][-1]["args"])
 
     def test_snapshot_never_creates_a_github_release(self):
-        for version in ("2026.011.16", "2026.11.16-SNAPSHOT", "2026.11.16-snapshot.1"):
+        for version in ("2026.011.16", "2026.11.16-SNAPSHOT", "2026.11.16-snapshot.1", "2026.11.16\ninvalid"):
             with self.subTest(version=version):
                 result, state = self.publish(version=version)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(state["calls"], [])
+
+    def test_release_notes_are_not_uploaded_as_a_download(self):
+        result, state = self.publish(notes_file="notes.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        upload, = [call for call in state["calls"] if call["args"][:2] == ["release", "upload"]]
+        self.assertNotIn("dist/notes.md", upload["args"])
 
     def test_release_without_assets_publishes_the_exact_version(self):
         result, state = self.publish(assets=False)
