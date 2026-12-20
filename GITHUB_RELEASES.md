@@ -21,3 +21,29 @@ Only callers that pass a different build `run_id` also need `actions: read`.
 
 This separation keeps package layout product-specific while version identity,
 publication order, rollback, and snapshot policy have one owner.
+
+## Send an existing release to a store
+
+Use [Store submission](https://github.com/YunaBraska/YunaBraska/actions/workflows/store-submission.yml)
+on `main`. Choose the product, platform and latest stable version. Leave
+`submit` off to preview. Run again with `submit` on only after checking the
+candidate. A snapshot, preflight or Monday dispatch cannot submit a review.
+Do not retry after an ambiguous response until the store status is known.
+
+- **Apple:** Prepare the version in App Store Connect and add it to a new
+  review by itself. The workflow verifies the released bundle ID, platform,
+  date, eligibility and export answer. Confirm the preview's build number
+  in `apple_build` to submit that draft. It never replaces a build, changes
+  declarations or submits other items. Configure `APPLE_REVIEW_KEY_ID`,
+  `APPLE_REVIEW_ISSUER_ID` and `APPLE_REVIEW_KEY` (raw private key) for a
+  [team key allowed to submit](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-app/).
+  Keep the existing developer upload key separate.
+- **Microsoft:** The workflow selects the retained MSIX from the successful
+  stable release on the tag commit, then checks the identity, version and
+  architecture. Preview needs no Partner Center credentials. For an existing
+  live product with no pending draft, configure the [Partner Center application](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
+  and `AZURE_AD_TENANT_ID`, `SELLER_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
+  `AZURE_AD_APPLICATION_SECRET`. The Store CLI publishes the verified package.
+
+Keep these credentials only in the central repository. Product workflows
+do not receive review credentials. Never enter credentials as run inputs.

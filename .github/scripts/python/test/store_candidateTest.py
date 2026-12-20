@@ -67,6 +67,52 @@ class StoreCandidateTest(unittest.TestCase):
     def test_exact_snapshot_can_be_reused(self):
         self.assertEqual(self.resolve(), "build=73")
 
+    def review(self, submit="false", items=1, ready=True):
+        self.env.update(SUBMIT=submit, EXPECTED_BUILD="73")
+        def request(req, timeout):
+            url = urlsplit(req.full_url)
+            self.assertEqual(url.hostname, "api.appstoreconnect.apple.com")
+            claims = jwt.decode(req.get_header("Authorization")[7:], self.key.public_key(),
+                                algorithms=["ES256"], audience="appstoreconnect-v1")
+            self.assertEqual(claims["scope"], [req.get_method() + " " + url.path + ("?" + url.query if url.query else "")])
+            self.requests.append(req.get_method())
+            if url.path == "/v1/apps":
+                return self.request(req, timeout)
+            if url.path == "/v1/reviewSubmissions":
+                self.assertEqual(parse_qs(url.query)["filter[app]"], ["42"])
+                data = [{"id": "456", "attributes": {"state": "READY_FOR_REVIEW"}}] if ready else []
+            elif url.path == "/v1/reviewSubmissions/456/items":
+                data = [{"relationships": {"appStoreVersion": {"data": {"id": "789"}}}}] * items
+            elif url.path == "/v1/appStoreVersions/789":
+                data = {"attributes": {"versionString": "2026.1.2", "platform": "MAC_OS"}}
+            elif url.path == "/v1/appStoreVersions/789/build":
+                data = {"attributes": self.build}
+            else:
+                self.assertEqual((req.get_method(), url.path), ("PATCH", "/v1/reviewSubmissions/456"))
+                self.assertEqual(json.loads(req.data), {"data": {"type": "reviewSubmissions", "id": "456",
+                                                                "attributes": {"submitted": True}}})
+                data = {"id": "456", "attributes": {"state": "WAITING_FOR_REVIEW"}}
+            return BytesIO(json.dumps({"data": data}).encode())
+
+        with patch.dict(os.environ, self.env, clear=True), patch("urllib.request.urlopen", request), redirect_stdout(self.output):
+            runpy.run_path(str(SCRIPT.with_name("review.py")), run_name="__main__")
+
+    def test_only_explicit_review_of_the_prepared_build_sends_one_patch(self):
+        self.review()
+        self.assertNotIn("PATCH", self.requests)
+        self.review("true")
+        self.assertEqual(self.requests.count("PATCH"), 1)
+
+    def test_no_batch_submission_replay_or_compliance_guess(self):
+        for case in (dict(items=2), dict(ready=False)):
+            with self.assertRaises(SystemExit):
+                self.review("true", **case)
+        for change in (dict(version="74"), dict(expired=True), dict(usesNonExemptEncryption=None),
+                       dict(processingState="PROCESSING"), dict(buildAudienceType="INTERNAL_ONLY")):
+            with patch.dict(self.build, change), self.assertRaises(SystemExit):
+                self.review("true")
+        self.assertNotIn("PATCH", self.requests)
+
     def test_iphone_and_ipad_use_the_ios_candidate_not_the_mac_build(self):
         self.env["PLATFORM"] = "IOS"
         self.assertEqual(self.resolve(), "build=73")
