@@ -36,8 +36,8 @@ jobs:
     permissions:
       actions: read
     outputs:
-      macos: ${{ steps.macos.outputs.build }}
-      ios: ${{ steps.ios.outputs.build }}
+      macos: ${{ steps.lookup.outputs.macos }}
+      ios: ${{ steps.lookup.outputs.ios }}
     steps:
       - name: Require a planned delivery on the default branch
         env:
@@ -50,27 +50,20 @@ jobs:
             *) exit 1 ;;
           esac
       - if: inputs.mode == 'release'
+        id: setup
         uses: $/.github/actions/store-candidate/setup
-      - id: macos
+      - id: lookup
         if: inputs.mode == 'release'
-        uses: $/.github/actions/store-candidate
-        with:
-          platform: MAC_OS
-          bundle_id: ${{ inputs.bundle_id }}
-          version: ${{ inputs.version }}
-        env: &apple
+        env:
+          CANDIDATE: ${{ steps.setup.outputs.candidate }}
+          IOS: ${{ inputs.ios }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+          VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
           API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-      - id: ios
-        if: inputs.mode == 'release' && inputs.ios
-        uses: $/.github/actions/store-candidate
-        with:
-          platform: IOS
-          bundle_id: ${{ inputs.bundle_id }}
-          version: ${{ inputs.version }}
-        env: *apple
+        run: '"$STORE_PYTHON" -I "$CANDIDATE" >> "$GITHUB_OUTPUT"'
 
   macos:
     needs: candidate
@@ -80,7 +73,6 @@ jobs:
       app_name: ${{ inputs.app_name }}
       bundle_id: ${{ inputs.bundle_id }}
       version: ${{ inputs.version }}
-      ref: ${{ github.sha }}
     secrets: inherit
 
   upload-macos:
@@ -101,7 +93,6 @@ jobs:
       app_name: ${{ inputs.app_name }}
       bundle_id: ${{ inputs.bundle_id }}
       version: ${{ inputs.version }}
-      ref: ${{ github.sha }}
     secrets: inherit
 
   upload-ios:

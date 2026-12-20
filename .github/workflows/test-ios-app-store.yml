@@ -6,6 +6,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - .github/workflows/wc_app_plan.yml
+      - .github/workflows/wc_app_version.yml
       - .github/workflows/wc_app_delivery.yml
       - .github/workflows/wc_ios_app_store.yml
       - .github/workflows/wc_macos_app_store.yml
@@ -30,7 +31,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  date:
+    if: github.event.pull_request.draft != true
+    uses: ./.github/workflows/wc_app_version.yml
+
   contract:
+    needs: date
     if: github.event.pull_request.draft != true
     runs-on: xcode-27
     timeout-minutes: 5
@@ -90,13 +96,11 @@ jobs:
             test ! -e "$work"
             unchanged
           done
-      - id: date
-        uses: ./.github/actions/app-version
       - uses: ./.github/actions/app-version
         with:
-          version: ${{ steps.date.outputs.version }}
+          version: ${{ needs.date.outputs.version || 'invalid' }}
       - name: Verify the build number used for Store packages
-        run: test "${{ steps.date.outputs.build_number }}" = "$GITHUB_RUN_ID"
+        run: test "${{ needs.date.outputs.build_number }}" = "$GITHUB_RUN_ID"
       - name: Verify Store packaging contract
         run: |
           test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
