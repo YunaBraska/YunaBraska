@@ -12,6 +12,16 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class IosAppStoreWorkflowTest(unittest.TestCase):
+    def test_only_releases_look_up_both_platforms_even_with_prebuilt_packages(self):
+        workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
+        lookup = workflow.split("\n  candidate:\n")[1].split("\n  macos:\n")[0]
+        self.assertNotIn("prebuilt", lookup)
+        self.assertEqual([line.strip() for line in lookup.splitlines() if "if:" in line], [
+            "- if: inputs.mode == 'release'",
+            "if: inputs.mode == 'release'",
+            "if: inputs.mode == 'release' && inputs.ios",
+        ])
+
     def test_preflight_has_no_upload_and_release_waits_for_each_platform(self):
         workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
         self.assertNotRegex(workflow, r"(?m)^\s*contents: write")
