@@ -12,8 +12,8 @@ flowchart LR
   U -->|Maven test then dispatch exact branch| V
   V -->|green| M[Central weekly merge]
   T[Homebrew tap updater] -->|GITHUB_TOKEN| P[Homebrew PR]
-  T -->|dispatch exact branch| H[Tap CI]
-  H -->|green| M
+  T -->|exact commit| H[Tap CI]
+  H -->|green| TM[Tap merge]
   C[YunaBraska/YunaBraska] -->|BOT_TOKEN| M
   C -->|BOT_TOKEN| D[Release dispatch]
   D --> L[Repository release and publish]
@@ -32,7 +32,7 @@ flowchart LR
 | Update Homebrew casks and formulae | `YunaBraska/homebrew-tap` | Its `GITHUB_TOKEN` | The updater and tap are the same repository. |
 | Validate a maintenance PR | Source repository | Its `GITHUB_TOKEN` | The updater dispatches its existing PR-build workflow for the exact commit. |
 
-Node maintenance follows the same explicit-check pattern as Maven Wrapper and Homebrew: GitHub may suppress the automatic pull-request event created by `GITHUB_TOKEN`, so it dispatches the repository's existing `🧪 CI · Pull Request` for the exact maintenance branch. These maintenance jobs grant `actions: write` only for that dispatch; they never start a release or publish artifacts. Central weekly maintenance recognizes a successful dispatched `build-pr.yml` run for the exact `bot/maintenance-*` commit as its green check; ordinary PR checks remain the gate for Dependabot and human PRs.
+Node maintenance follows the same explicit-check pattern as Maven Wrapper: GitHub may suppress the automatic pull-request event created by `GITHUB_TOKEN`, so it dispatches the repository's existing `🧪 CI · Pull Request` for the exact maintenance branch. These maintenance jobs grant `actions: write` only for that dispatch; they never start a release or publish artifacts. Central weekly maintenance recognizes a successful dispatched `build-pr.yml` run for the exact `bot/maintenance-*` commit as its green check; ordinary PR checks remain the gate for Dependabot and human PRs.
 
 ## Draft pull requests
 
@@ -102,31 +102,18 @@ is visible text, not a disabled link. The menu sorts by name and omits the
 current product. Pages stages the data, templates and assets from its pinned
 workflow revision. Update the product sites’ pins together when these change.
 
-The tap updater runs daily at 20:00 UTC, supports manual dry runs, updates only
-declared stable release assets, and opens one `bot/maintenance-homebrew` PR.
-It then dispatches its PR build for that exact branch commit. GitHub can
-mark the automatic pull-request run created by `GITHUB_TOKEN` as `UNKNOWN` or
-`UNSTABLE`; Monday maintenance instead recognizes that successful explicit
-build run before it merges. The updater does not wait for CI.
+## Homebrew updates
 
-The central `BOT_TOKEN` uses its existing Contents write access to merge the
-green Homebrew PR on Monday. It is never used to create Homebrew branches or
-PRs, and no tap secret is needed.
+The central weekly dispatcher watches only the dispatched runs with an entry in
+the tap. A single Linux job checks once per minute for new stable releases,
+coalesces publications and dispatches the tap updater. Its four-hour limit does
+not cancel or repeat a product build. Direct releases outside this batch and
+missed notifications are reconciled at 20:37 UTC daily.
 
-## Homebrew decision — Done
-
-Keep `🍺 CD · Update` in `YunaBraska/homebrew-tap`. Never centralize this
-writer or give the tap a `BOT_TOKEN`.
-
-- The marker comments, changed Casks/formulae, branch, and PR all belong to the
-  tap, so its scoped `GITHUB_TOKEN` is sufficient.
-- The updater explicitly dispatches `🍺 CI · Formula` for the new commit. That
-  run—not GitHub's approval-gated automatic pull-request event—is the merge
-  gate.
-- Central weekly maintenance discovers the green `bot/maintenance-homebrew` PR
-  and merges it. It does not update Homebrew files or wait for formula CI.
-
-This was proven by the [tap update](https://github.com/YunaBraska/homebrew-tap/actions/runs/31743370326), its [formula run](https://github.com/YunaBraska/homebrew-tap/actions/runs/31743414534), and the [central dry run](https://github.com/YunaBraska/YunaBraska/actions/runs/31744529948).
+The tap is the only writer. Its scoped token creates a content-addressed update
+branch and a PR. The updater calls the normal formula CI read-only on the exact
+commit and merges its own PR only on success and an unchanged base and head.
+It never imports the central bot credential or waits for Monday maintenance.
 
 ## Homebrew asset contract
 
@@ -137,7 +124,7 @@ Each Cask or formula declares the release and every downloaded asset:
 # yuna-release-asset: Example-{version}.zip
 ```
 
-The tap updater downloads each asset, verifies the SHA-256 it writes, runs
+The tap updater downloads each changed release asset, verifies the SHA-256 it writes, runs
 `brew style`, and changes nothing when all declarations already match the latest
 stable release. The Cask or formula itself selects operating systems and CPU
 architectures with Homebrew's normal conditions.
@@ -148,8 +135,10 @@ Central release discovery and weekly merging follow this model. Upstream,
 Homebrew, Maven Wrapper, and Node dependency maintenance intentionally
 open their own narrow pull requests with `GITHUB_TOKEN`; their repositories must
 enable **Allow GitHub Actions to create and approve pull requests**. Node
-maintenance runs at 06:00 UTC Sunday, central merges green PRs at 06:00 UTC
-Monday, and the release dispatcher runs at 16:00 UTC Monday. When a repository
+maintenance runs at 06:00 UTC Sunday, central maintenance starts at 04:23 UTC
+Monday and release discovery at 10:17 UTC. The 16:17 UTC backup checks whether
+the weekly dispatch step already ran, including partial dispatches. A failed
+individual release needs its own retry. Scheduled GitHub jobs may start late. When a repository
 follows the weekly Dependabot schedule, its `.github/dependabot.yml` sets Sunday
 00:00 UTC so checks can finish before Monday's merge pass. A repository's own
 configuration is authoritative.

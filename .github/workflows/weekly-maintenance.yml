@@ -2,7 +2,7 @@ name: 🤖 CD · Weekly Maintenance
 
 on:
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: '23 4 * * 1'
   workflow_dispatch:
     inputs:
       dry_run:

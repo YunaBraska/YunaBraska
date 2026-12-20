@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/wc_draft.yml
       - .github/workflows/weekly-maintenance.yml
+      - .github/workflows/weekly-releases.yml
+      - .github/scripts/python/test/weekly_releaseTest.py
       - .github/workflows/wc_app_dependencies.yml
       - .github/scripts/app-dependencies.py
       - .github/scripts/python/test/app_dependenciesTest.py
@@ -37,4 +39,5 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s .github/scripts/python/test -p workflow_baseTest.py -v
+      - run: python3 -m unittest discover -s .github/scripts/python/test -p weekly_releaseTest.py -v
       - run: python3 -I -m unittest discover -s .github/scripts/python/test -p app_dependenciesTest.py -v

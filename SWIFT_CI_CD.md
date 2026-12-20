@@ -125,7 +125,7 @@ The app repository never writes the tap. Add these two markers to its cask or fo
 # yuna-release-asset: Example-{version}.zip
 ```
 
-The tap daily updater reads the latest stable GitHub release, verifies the asset checksum, and opens one `bot/maintenance-homebrew` PR. Weekly maintenance merges that green PR. See [automation ownership](AUTOMATION.md).
+The tap verifies stable releases and merges its own updates after formula CI passes. See [automation ownership](AUTOMATION.md#homebrew-updates).
 
 ## App Store
 
