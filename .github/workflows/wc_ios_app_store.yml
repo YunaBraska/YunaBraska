@@ -52,9 +52,8 @@ jobs:
       - name: "🧑‍💻 Checkout"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
-          submodules: recursive
+          persist-credentials: false
 
       - uses: $/.github/actions/apple-toolchain
 
@@ -163,6 +162,7 @@ jobs:
         with:
           name: ios-app-store-package
           if-no-files-found: error
+          compression-level: 0
           retention-days: 1
           path: dist/app-store/${{ inputs.app_name }}.ipa
 

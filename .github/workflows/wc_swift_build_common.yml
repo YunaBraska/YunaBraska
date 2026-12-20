@@ -4,33 +4,13 @@ on:
   workflow_call:
     inputs:
       ref:
-        description: Checkout ref.
-        required: false
-        default: ''
         type: string
       version:
-        description: Calendar date already selected by the release job.
-        required: false
         type: string
-      dry_run:
-        description: Resolve a snapshot.
-        required: false
-        default: true
-        type: boolean
-      upload_artifact:
-        description: Upload release files.
-        required: false
-        default: false
-        type: boolean
-      macos_update_public_key:
-        description: Base64 Ed25519 public key for direct macOS updates.
-        required: false
-        default: ''
+      mode:
+        description: check, snapshot, preflight or release.
         type: string
-      macos_preflight:
-        description: Use the local update feed in a signed preflight.
-        default: false
-        type: boolean
+        default: check
     secrets:
       MACOS_SIGNING_CERTIFICATE:
         required: false
@@ -44,16 +24,8 @@ on:
         required: false
       MACOS_UPDATE_PRIVATE_KEY:
         required: false
-    outputs:
-      commit_sha:
-        description: Commit SHA.
-        value: ${{ jobs.build.outputs.commit_sha }}
-      dry_run:
-        description: Resolved snapshot.
-        value: ${{ jobs.build.outputs.dry_run }}
-      version:
-        description: Resolved version.
-        value: ${{ jobs.build.outputs.version }}
+      MACOS_UPDATE_BRIDGE_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -62,52 +34,25 @@ jobs:
   build:
     runs-on: xcode-27
     timeout-minutes: 210
-    permissions:
-      contents: read
-    outputs:
-      commit_sha: ${{ steps.commit_info.outputs.commit_sha }}
-      dry_run: ${{ steps.version_info.outputs.dry_run }}
-      version: ${{ steps.version_info.outputs.version }}
+    env:
+      SIGNED: ${{ inputs.mode == 'release' || inputs.mode == 'preflight' }}
     steps:
       - name: "🧑‍💻 Checkout [${{ inputs.ref }}]"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
-          submodules: recursive
-
-      - name: "🧾 Read Commit"
-        id: commit_info
-        shell: sh
-        run: |
-          set -eu
-          commit_sha=$(git rev-parse HEAD)
-          {
-            printf 'commit_sha=%s\n' "${commit_sha}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'commit_sha=%s\n' "${commit_sha}"
+          persist-credentials: false
 
       - id: date_info
         uses: $/.github/actions/app-version
         with:
           version: ${{ inputs.version }}
 
-      - id: version_info
-        shell: sh
-        env:
-          DATE: ${{ steps.date_info.outputs.version }}
-          SNAPSHOT: ${{ inputs.dry_run }}
-        run: |
-          set -eu
-          if [ "$SNAPSHOT" = true ]; then DATE="$DATE-SNAPSHOT"; fi
-          echo "version=$DATE" >> "$GITHUB_OUTPUT"
-          echo "dry_run=$SNAPSHOT" >> "$GITHUB_OUTPUT"
-
       - uses: $/.github/actions/apple-toolchain
 
       - name: "🔐 Setup Signing"
         id: signing
-        if: inputs.dry_run == false
+        if: env.SIGNED == 'true'
         uses: $/.github/actions/apple-signing
         env:
           KEYCHAIN_TIMEOUT: '21600'
@@ -121,11 +66,11 @@ jobs:
           NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
 
       - name: Check update signing keys
-        if: inputs.dry_run == false
+        if: env.SIGNED == 'true'
         shell: sh
         env:
           MACOS_UPDATE_PRIVATE_KEY: ${{ secrets.MACOS_UPDATE_PRIVATE_KEY }}
-          MACOS_UPDATE_PUBLIC_KEY: ${{ inputs.macos_update_public_key }}
+          MACOS_UPDATE_PUBLIC_KEY: &public-key ${{ env.SIGNED == 'true' && (inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY || vars.MACOS_UPDATE_PUBLIC_KEY) || '' }}
         run: |
           set -eu
           umask 077
@@ -157,16 +102,38 @@ jobs:
         shell: sh
         run: git diff --exit-code
 
-      - name: "📦 Package [${{ steps.version_info.outputs.version }}]"
+      - name: "📦 Package"
         shell: sh
         env:
+          PACKAGE_VERSION: ${{ env.SIGNED == 'true' && steps.date_info.outputs.version || format('{0}-SNAPSHOT', steps.date_info.outputs.version) }}
           MACOS_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
           MACOS_SIGNING_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
           MACOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
-          MACOS_UPDATE_PRIVATE_KEY: ${{ inputs.dry_run == false && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
-          MACOS_UPDATE_PUBLIC_KEY: ${{ inputs.dry_run == false && inputs.macos_update_public_key || '' }}
-          MACOS_UPDATE_DOWNLOAD_URL_PREFIX: ${{ inputs.macos_preflight && 'http://127.0.0.1:8765/' || '' }}
-        run: sh scripts/package.sh "${{ steps.version_info.outputs.version }}"
+          MACOS_UPDATE_PRIVATE_KEY: ${{ env.SIGNED == 'true' && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
+          MACOS_UPDATE_PUBLIC_KEY: *public-key
+          MACOS_UPDATE_DOWNLOAD_URL_PREFIX: ${{ inputs.mode == 'preflight' && 'http://127.0.0.1:8765/' || '' }}
+          MACOS_UPDATE_BRIDGE_SIGNER: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && format('{0}/sign_update', runner.temp) || '' }}
+        run: sh scripts/package.sh "$PACKAGE_VERSION"
+
+      - name: Sign the bridge feed for installed clients
+        if: inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY
+        shell: sh
+        env:
+          BRIDGE_KEY: ${{ secrets.MACOS_UPDATE_BRIDGE_KEY }}
+        run: |
+          set -eu
+          test -n "$BRIDGE_KEY"
+          signer="$RUNNER_TEMP/sign_update"
+          test -x "$signer" && test ! -L "$signer" || exit 1
+          cp dist/appcast.xml dist/appcast-v2.xml
+          printf '%s' "$BRIDGE_KEY" | "$signer" --ed-key-file - --disable-signing-warning dist/appcast.xml
+          printf '%s' "$BRIDGE_KEY" | "$signer" --ed-key-file - --verify dist/appcast.xml
+          if test -f dist/SHA256SUMS; then
+            cd dist
+            sed -i '' '/  appcast\.xml$/d' SHA256SUMS
+            shasum -a 256 appcast.xml appcast-v2.xml >> SHA256SUMS
+            shasum -a 256 -c SHA256SUMS
+          fi
 
       - name: "🔍 Check Packages"
         shell: sh
@@ -176,7 +143,7 @@ jobs:
           test -n "$(find dist -maxdepth 1 -type f -name '*.dmg' -print -quit)"
 
       - name: "🔐 Check Release Signing"
-        if: inputs.dry_run == false
+        if: env.SIGNED == 'true'
         shell: sh
         env:
           SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
@@ -203,11 +170,12 @@ jobs:
           done
 
       - name: "📦 Upload Build Artifact"
-        if: inputs.upload_artifact == true
+        if: inputs.mode != 'check'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: build-workspace
           if-no-files-found: error
+          compression-level: 0
           retention-days: 1
           path: dist
 

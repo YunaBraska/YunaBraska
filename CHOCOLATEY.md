@@ -52,7 +52,6 @@ Call this after the job that creates the public GitHub release:
       package_id: example
       display_name: Example
       version: ${{ needs.version.outputs.version }}
-      release_tag: ${{ needs.version.outputs.version }}
       asset_name: example-windows-x64.zip
       executable_path: bin/example.exe
       project_url: https://example.org/

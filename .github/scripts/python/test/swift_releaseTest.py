@@ -14,6 +14,24 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class SparkleTransitionTest(unittest.TestCase):
+    def test_bridge_requires_the_new_feed_and_the_same_signed_disk_image(self):
+        check = runpy.run_path(str(ROOT / ".github/scripts/macos/sparkle-upgrade.py"))["check_bridge"]
+        url = "https://github.com/example/app/releases/latest/download/"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def feed(asset):
+                return f'<rss><channel><item><enclosure url="http://127.0.0.1:8765/{asset}"/></item></channel></rss>'
+            (root / "appcast.xml").write_text(feed("App.dmg"))
+            next_feed = root / "appcast-v2.xml"
+            next_feed.write_text(feed("App.dmg"))
+            check(root, url + "appcast.xml", url + "appcast-v2.xml")
+            for wrong in ("appcast.xml", "other.xml"):
+                with self.assertRaises(RuntimeError):
+                    check(root, url + "appcast.xml", url + wrong)
+            next_feed.write_text(feed("Other.dmg"))
+            with self.assertRaises(RuntimeError):
+                check(root, url + "appcast.xml", url + "appcast-v2.xml")
+
     def test_only_the_staged_key_can_replace_a_key_under_the_same_certificate(self):
         check = runpy.run_path(str(ROOT / ".github/scripts/macos/sparkle-upgrade.py"))["check_update_keys"]
         for staged, candidate, same_cert, accepted in (
@@ -266,11 +284,17 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertNotIn("--cleanup-tag", state["calls"][-1]["args"])
 
     def test_snapshot_never_creates_a_github_release(self):
-        for version in ("2026.011.16", "2026.11.16-SNAPSHOT", "2026.11.16-snapshot.1"):
+        for version in ("2026.011.16", "2026.11.16-SNAPSHOT", "2026.11.16-snapshot.1", "2026.11.16\ninvalid"):
             with self.subTest(version=version):
                 result, state = self.publish(version=version)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(state["calls"], [])
+
+    def test_release_notes_are_not_uploaded_as_a_download(self):
+        result, state = self.publish(notes_file="notes.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        upload, = [call for call in state["calls"] if call["args"][:2] == ["release", "upload"]]
+        self.assertNotIn("dist/notes.md", upload["args"])
 
     def test_release_without_assets_publishes_the_exact_version(self):
         result, state = self.publish(assets=False)
