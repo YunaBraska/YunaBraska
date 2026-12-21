@@ -391,7 +391,7 @@ jobs:
 
           test "${failures}" -eq 0
 
-      - name: Propose a shared Xcode runner upgrade
+      - name: 🍎 Propose shared Apple build updates
         if: ${{ !inputs.workflow_refs_only && env.APP_VERSIONS != '' && env.GH_TOKEN != '' }}
         shell: sh
         env:
@@ -400,18 +400,17 @@ jobs:
           set -eu
           updates=$(printf '%s' "$APP_VERSIONS" | python3 -I .github/scripts/app-dependencies.py apply "$GITHUB_REPOSITORY")
           [ -n "$updates" ] || exit 0
-          git diff -- .github/workflows
+          git diff -- .github/workflows .github/actions/apple-signing/sparkle
           [ "$DRY_RUN" != true ] || exit 0
           [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA" ] || exit 0
 
           # Keep the draft outside the automatic maintenance merge queue.
-          major=$(printf '%s' "$APP_VERSIONS" | jq -er .xcode.version)
-          branch="bot/xcode-$major"
+          branch="bot/apple-dependencies-$(git diff -- .github/workflows .github/actions/apple-signing/sparkle | git hash-object --stdin)"
           open=$(gh pr list --base "$GITHUB_REF_NAME" --head "$branch" --json number --jq '.[].number')
           [ -z "$open" ] || exit 0
           printf '%s\n' "$updates" | git add --pathspec-from-file=-
-          title="ci: move shared Apple builds to xcode-$major"
+          title="ci: update shared Apple build dependencies"
           git -c user.name='Kira Bot' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$title"
           git -c 'credential.https://github.com.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
           gh pr create --draft --base "$GITHUB_REF_NAME" --head "$branch" --title "$title" \
-            --body "Apple and GitHub list a matching stable Xcode build. Review the Apple job and SDK before merging."
+            --body "Review the changed Apple toolchain or signed updater SDK pins before merging."

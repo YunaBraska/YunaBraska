@@ -76,6 +76,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       UPDATE_PUBLIC_KEY: ${{ inputs.update_public_key }}
+      MACOS_DISTRIBUTION_READY: ${{ secrets.MACOS_SIGNING_CERTIFICATE != '' && secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD != '' && secrets.MACOS_NOTARY_KEY != '' && secrets.MACOS_NOTARY_KEY_ID != '' && secrets.MACOS_NOTARY_ISSUER_ID != '' }}
       CCACHE_DIR: ${{ github.workspace }}/build/compiler-cache
       CCACHE_MAXSIZE: 500M
       CMAKE_BUILD_PARALLEL_LEVEL: 3
@@ -87,18 +88,23 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: $/.github/actions/apple-toolchain
-      - name: Check signing inputs
+      - name: 🔐 Check signing inputs
         shell: sh
         env:
           SIGNED: ${{ inputs.sign_updates || secrets.MACOS_SIGNING_CERTIFICATE != '' }}
-          MACOS_DISTRIBUTION_READY: ${{ secrets.MACOS_SIGNING_CERTIFICATE != '' && secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD != '' && secrets.MACOS_NOTARY_KEY != '' && secrets.MACOS_NOTARY_KEY_ID != '' && secrets.MACOS_NOTARY_ISSUER_ID != '' }}
-          UPDATES_READY: ${{ !inputs.sign_updates || (inputs.update_public_key != '' && secrets.UPDATE_PRIVATE_KEY != '') }}
         run: |
           if [ "$SIGNED" = true ]; then
             test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "Unexpected signing revision" >&2; exit 1; }
             test "$MACOS_DISTRIBUTION_READY" = true || { echo "Incomplete Developer ID or notarization credentials" >&2; exit 1; }
-            test "$UPDATES_READY" = true || { echo "Missing update signing keys" >&2; exit 1; }
           fi
+      - name: 🔐 Check update signing keys
+        if: inputs.sign_updates
+        uses: $/.github/actions/apple-signing/check-updates
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+      - name: 📦 Prepare Sparkle
+        if: inputs.sign_updates
+        uses: $/.github/actions/apple-signing/sparkle
       - name: "🧾 Read Toolchain"
         id: toolchain
         env:

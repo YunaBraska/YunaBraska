@@ -56,6 +56,18 @@ class MaintenanceTest(unittest.TestCase):
         self.assertNotEqual(0, self.apply().returncode)
         self.assertIn("2.9.9", self.lock.read_text())
 
+    def test_signed_mac_packages_advance_sparkle_and_checksum_together(self):
+        setup = self.root / ".github/actions/apple-signing/sparkle/action.yml"
+        setup.parent.mkdir(parents=True)
+        setup.write_text("  version=2.10.0\n  sha256=" + "a" * 64 + "\n")
+        for version, status in [("2.11.0", 0), ("2.11.0", 0), ("2.11.0", 1)]:
+            digest = ("b" if status == 0 else "c") * 64
+            result = subprocess.run([sys.executable, "-I", SCRIPT, "apply", "YunaBraska/YunaBraska"],
+                                    input=json.dumps({"sparkle": {"version": version, "binary_sha256": digest}}),
+                                    cwd=self.root, text=True, capture_output=True)
+            self.assertEqual(status, result.returncode, result.stderr)
+            self.assertEqual("  version=2.11.0\n  sha256=" + "b" * 64 + "\n", setup.read_text())
+
     def test_qt_patch_changes_only_the_sdk_selection(self):
         sdk = self.root / "tools/qt-version"
         sdk.parent.mkdir()
