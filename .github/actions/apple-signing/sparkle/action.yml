@@ -3,16 +3,25 @@ description: Provide one verified macOS SDK and its matching update tools.
 runs:
   using: composite
   steps:
-    - name: 📦 Verify Sparkle SDK
+    - id: sdk
       shell: sh
       run: |
         set -eu
         version=2.11.0
         sha256=34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
+        printf 'url=https://github.com/sparkle-project/Sparkle/releases/download/%s/Sparkle-%s.tar.xz\nsha256=%s\n' \
+          "$version" "$version" "$sha256" >> "$GITHUB_OUTPUT"
+    - id: archive
+      uses: YunaBraska/YunaBraska/.github/actions/cache-download@dc65b28eea10f392e925d6655a0a5cf457c531c5
+      with:
+        url: ${{ steps.sdk.outputs.url }}
+        sha256: ${{ steps.sdk.outputs.sha256 }}
+    - name: Extract Sparkle SDK
+      shell: sh
+      env:
+        ARCHIVE: ${{ steps.archive.outputs.path }}
+      run: |
+        set -eu
         sdk=$(mktemp -d "$RUNNER_TEMP/sparkle.XXXXXXXX")
-        cd "$sdk"
-        curl --fail --silent --show-error --location --proto '=https' --retry 2 --max-time 120 \
-          "https://github.com/sparkle-project/Sparkle/releases/download/$version/Sparkle-$version.tar.xz" -o sdk.tar.xz
-        printf '%s  sdk.tar.xz\n' "$sha256" | shasum -a 256 -c -
-        tar -xf sdk.tar.xz Sparkle.framework bin LICENSE
+        tar -xf "$ARCHIVE" -C "$sdk" Sparkle.framework bin LICENSE
         printf 'SPARKLE_ROOT=%s\nSPARKLE_TOOL=%s/sparkle.py\n' "$sdk" "$GITHUB_ACTION_PATH" >> "$GITHUB_ENV"
