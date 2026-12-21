@@ -58,20 +58,21 @@ def candidate(env, platform, app, numbers):
         "fields[builds]": "version,processingState,buildAudienceType,expired,usesNonExemptEncryption",
     })
     matches = []
-    pending = False
+    pending = []
     for build in builds:
         info = build["attributes"]
         if info["version"] not in numbers or info["expired"] is not False or info["buildAudienceType"] != "APP_STORE_ELIGIBLE":
             continue
+        label = f"{platform} build {info['version']}"
         if info["processingState"] == "PROCESSING":
-            pending = True
+            pending.append(f"{label} is still processing. Wait for Apple to finish.")
         elif info["processingState"] == "VALID":
-            if info.get("usesNonExemptEncryption") is None:
-                pending = True
-            else:
+            if info.get("usesNonExemptEncryption") is not None:
                 matches.append(info["version"])
+            else:
+                pending.append(f"{label} needs an export compliance answer in App Store Connect.")
     if not matches and pending:
-        raise SystemExit("Matching build is processing or missing export compliance. Check Apple before retrying.")
+        raise SystemExit("\n".join(pending))
     return max(matches, key=int, default="")
 
 

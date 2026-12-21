@@ -127,7 +127,7 @@ class StoreCandidateTest(unittest.TestCase):
     def test_pending_mobile_build_blocks_delivery_before_any_output(self):
         self.env["IOS"] = "true"
         self.mobile_builds = [{"id": "456", "attributes": dict(self.build, processingState="PROCESSING")}]
-        with self.assertRaises(SystemExit):
+        with self.assertRaisesRegex(SystemExit, "IOS build 73 is still processing"):
             self.resolve()
         self.assertEqual(self.output.getvalue(), "")
 
@@ -158,9 +158,10 @@ class StoreCandidateTest(unittest.TestCase):
                 self.assertEqual(self.resolve(), "macos=")
 
     def test_unresolved_processing_or_compliance_does_not_trigger_a_duplicate(self):
-        for change in (dict(processingState="PROCESSING"), dict(usesNonExemptEncryption=None)):
+        for change, reason in ((dict(processingState="PROCESSING"), "is still processing"),
+                               (dict(usesNonExemptEncryption=None), "needs an export compliance answer")):
             with self.subTest(change=change), patch.dict(self.build, change):
-                with self.assertRaises(SystemExit):
+                with self.assertRaisesRegex(SystemExit, "MAC_OS build 73 " + reason):
                     self.resolve()
                 self.assertEqual(self.output.getvalue(), "")
 
