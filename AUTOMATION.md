@@ -52,7 +52,8 @@ or merging. Only the GitHub Actions `CI` check should be required. A manual run
 reports `Verification` and cannot substitute for a PR build.
 
 Existing pin PRs incorporate the latest default branch first. Only pin conflicts
-are resolved automatically. Incompatible inputs or secret names block the push.
+are resolved automatically. Missing shared actions, incompatible workflow inputs
+or incompatible secret names block the push. Merge new shared actions first.
 The normal PR trigger runs once. Only the checked head can merge, without overrides.
 Use `workflow_refs_only` to skip merges.
 
@@ -144,22 +145,16 @@ tests querying public GitHub APIs remain anonymous.
 
 ## Branch and release gates
 
-Every maintained product repository must protect `main` with a repository
-ruleset:
+Protect `main` against direct pushes, deletion and history rewrites. Require
+an up-to-date pull request before merging.
 
-- Pull requests are required. Direct pushes, branch deletion, and history
-  rewrites are blocked.
-- All jobs in that repository's production build matrix are required before a
-  pull request may merge. The required names come from the workflow run, not a
-  guessed generic list.
-- A release workflow runs only from the merged `main` commit. It starts after
-  the required checks succeed. A cancelled or failed release run is deleted
-  only after a green replacement has produced the same intended result.
+Apps using [app-check](.github/actions/app-check/check.py) require only `CI`
+from GitHub Actions. It verifies the jobs selected for the change. Requiring
+individual platform jobs would block site-only changes that skip those jobs.
+For other repositories, keep required checks in sync with the production matrix.
 
-The exact job matrix differs between Java, Node, and native products. The
-policy does not: each repository must require every job that produces or
-validates its shipping artifacts. When a workflow adds, removes, or renames a
-production job, update that repository's ruleset in the same pull request.
+Release only a checked commit from `main`. Delete a failed or cancelled run
+only after a successful replacement has produced the same intended result.
 
 ## Pull request review
 

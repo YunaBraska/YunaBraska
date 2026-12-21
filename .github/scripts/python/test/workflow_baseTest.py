@@ -223,6 +223,22 @@ class WeeklyMergeTest(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, valid, result.stderr)
                 self.assertFalse((Path(tmp) / "executed").exists())
 
+    def test_maintenance_rejects_an_action_missing_at_the_target_revision(self):
+        validator = SCRIPT.with_name("check-workflow-calls.rb")
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "app"
+            action = Path(tmp) / "actions/apple-signing/sparkle"
+            app.mkdir()
+            action.mkdir(parents=True)
+            (app / "release.yml").write_text("jobs:\n  sign:\n    steps:\n"
+                "      - uses: YunaBraska/YunaBraska/.github/actions/apple-signing/sparkle@" + "a"*40 + "\n")
+            check = ["ruby", validator, app, Path(tmp) / "workflows", "a"*40]
+            result = subprocess.run(check, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("release.yml: sign -> missing actions/apple-signing/sparkle", result.stderr)
+            (action / "action.yml").touch()
+            subprocess.run(check, check=True)
+
     def test_candidate_workflow_must_accept_the_actual_app_call(self):
         validator = SCRIPT.with_name("check-workflow-calls.rb")
         with tempfile.TemporaryDirectory() as tmp:

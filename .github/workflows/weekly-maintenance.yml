@@ -290,7 +290,7 @@ jobs:
                   [ "$changed" = true ] || [ -n "$open_pr" ] || continue
                   if ! ruby "${GITHUB_WORKSPACE}/.github/scripts/check-workflow-calls.rb" \
                     "${checkout}/.github/workflows" "${GITHUB_WORKSPACE}/.github/workflows" "${shared_revision}"; then
-                    echo "::warning::${repository} did not pass the reusable workflow input check. No changes were pushed."
+                    echo "::warning::${repository} has incompatible shared workflow or action references. No changes were pushed."
                     continue
                   fi
                   if [ "${changed}" = false ] && [ "${previous_head}" = "$(git -C "${checkout}" rev-parse HEAD)" ]; then
