@@ -22,7 +22,7 @@ on:
         description: Include the universal iPhone and iPad build.
         type: boolean
       prebuilt:
-        description: Native qualification already supplied signed Store artifacts with its own build numbers.
+        description: Qualification already supplied signed Store packages for this run.
         type: boolean
       release_notes_file:
         type: string
@@ -36,8 +36,8 @@ jobs:
     permissions:
       actions: read
     outputs:
-      macos: ${{ steps.macos.outputs.build }}
-      ios: ${{ steps.ios.outputs.build }}
+      macos: ${{ steps.lookup.outputs.macos }}
+      ios: ${{ steps.lookup.outputs.ios }}
     steps:
       - name: Require a planned delivery on the default branch
         env:
@@ -49,28 +49,21 @@ jobs:
             snapshot:push|snapshot:workflow_dispatch|release:workflow_dispatch|preflight:workflow_dispatch) ;;
             *) exit 1 ;;
           esac
-      - if: inputs.mode != 'snapshot' && !inputs.prebuilt
+      - if: inputs.mode == 'release'
+        id: setup
         uses: $/.github/actions/store-candidate/setup
-      - id: macos
-        if: inputs.mode != 'snapshot' && !inputs.prebuilt
-        uses: $/.github/actions/store-candidate
-        with:
-          platform: MAC_OS
-          bundle_id: ${{ inputs.bundle_id }}
-          version: ${{ inputs.version }}
-        env: &apple
+      - id: lookup
+        if: inputs.mode == 'release'
+        env:
+          CANDIDATE: ${{ steps.setup.outputs.candidate }}
+          IOS: ${{ inputs.ios }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+          VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
           API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-      - id: ios
-        if: inputs.mode != 'snapshot' && !inputs.prebuilt && inputs.ios
-        uses: $/.github/actions/store-candidate
-        with:
-          platform: IOS
-          bundle_id: ${{ inputs.bundle_id }}
-          version: ${{ inputs.version }}
-        env: *apple
+        run: '"$STORE_PYTHON" -I "$CANDIDATE" >> "$GITHUB_OUTPUT"'
 
   macos:
     needs: candidate
@@ -80,7 +73,6 @@ jobs:
       app_name: ${{ inputs.app_name }}
       bundle_id: ${{ inputs.bundle_id }}
       version: ${{ inputs.version }}
-      ref: ${{ github.sha }}
     secrets: inherit
 
   upload-macos:
@@ -101,7 +93,6 @@ jobs:
       app_name: ${{ inputs.app_name }}
       bundle_id: ${{ inputs.bundle_id }}
       version: ${{ inputs.version }}
-      ref: ${{ github.sha }}
     secrets: inherit
 
   upload-ios:
@@ -122,12 +113,27 @@ jobs:
       !cancelled() && inputs.mode == 'release' && needs.candidate.result == 'success' &&
       (needs.candidate.outputs.macos != '' || needs.upload-macos.result == 'success') &&
       (!inputs.ios || needs.candidate.outputs.ios != '' || needs.upload-ios.result == 'success')
-    uses: ./.github/workflows/wc_github_create_release.yml
-    with:
-      artifact_name: ${{ inputs.artifact_name }}
-      commit_sha: ${{ github.sha }}
-      release_notes_file: ${{ inputs.release_notes_file }}
-      release_notes_prefix: ${{ inputs.release_notes_prefix }}
-      version: ${{ inputs.version }}
-    secrets:
-      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment:
+      name: app-release
+      deployment: false
+    steps:
+      - id: publisher
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
+      - uses: $/.github/actions/github-release
+        with:
+          token: ${{ steps.publisher.outputs.token }}
+          artifact_name: ${{ inputs.artifact_name }}
+          commit_sha: ${{ github.sha }}
+          release_notes_file: ${{ inputs.release_notes_file }}
+          release_notes_prefix: ${{ inputs.release_notes_prefix }}
+          version: ${{ inputs.version }}

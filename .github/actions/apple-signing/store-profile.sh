@@ -5,7 +5,7 @@ work=${KEYCHAIN%/*}
 plist="$work/profile.plist"
 trap 'rm -f "$plist"' EXIT
 printf '%s' "$PROFILE" | base64 -D > "$work/profile"
-security cms -D -i "$work/profile" > "$plist"
+security cms -D -i "$work/profile" -k "$KEYCHAIN" > "$plist"
 field() {
   /usr/libexec/PlistBuddy -c "Print :$1" "$plist"
 }

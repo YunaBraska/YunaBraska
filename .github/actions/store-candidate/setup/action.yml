@@ -1,9 +1,14 @@
 name: Prepare TestFlight Python
 description: Use the runner's ES256 support or install it in a temporary environment before credentials are available.
+outputs:
+  candidate:
+    description: Path to the lookup script from the same pinned revision.
+    value: ${{ steps.setup.outputs.candidate }}
 runs:
   using: composite
   steps:
-    - shell: sh
+    - id: setup
+      shell: sh
       run: |
         set -eu
         python=/usr/bin/python3
@@ -16,3 +21,4 @@ runs:
           "$python" -I -c 'from jwt.algorithms import ECAlgorithm'
         fi
         printf 'STORE_PYTHON=%s\n' "$python" >> "$GITHUB_ENV"
+        printf 'candidate=%s/../candidate.py\n' "$GITHUB_ACTION_PATH" >> "$GITHUB_OUTPUT"

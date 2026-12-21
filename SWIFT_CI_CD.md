@@ -32,60 +32,13 @@ Release detection ignores documentation, tests, examples, and `.github`. It rele
 
 Snapshots never create GitHub tags, GitHub releases, Sparkle feeds, or Homebrew updates. Their snapshot coordinate is reused and the package files are retained as a one-day Actions artifact. An app can opt into a separate [internal TestFlight upload](IOS_APP_STORE.md) after its successful main snapshot. This does not submit a public Store version. For a documentation-only PR, `wc_app_changes.yml` skips the native build job without filtering out the required workflow. Missing comparison data triggers the normal build.
 
-Reusable workflows declare the smallest permission ceiling needed by their nested jobs: `contents: read` for the build, and `actions: read` plus `contents: write` for the release. A caller may reduce that ceiling but cannot raise it; this is required for reusable workflows that call another reusable workflow.
-
-The source repository can provide its existing `RELEASE_TOKEN` through `secrets: inherit`. The release wrapper explicitly forwards it to GitHub publication, where it replaces `github.token` for release lookup, creation, asset upload, publication and failure cleanup. Artifact downloads continue to use `github.token`. A configured token that fails authentication is not silently replaced with another identity.
-
-Use a publisher credential with repository access and `workflow` scope for a classic token, or Contents write and Workflows write permissions for a fine-grained token or GitHub App. This is required when the tested commit's `.github/workflows` differs from the default branch, including when `main` moves during a build. GitHub's built-in token cannot obtain Workflows write permission. Without `RELEASE_TOKEN`, ordinary releases retain the built-in-token behavior, but historical workflow targets can fail with 403/404. Increasing the repository's default workflow permissions does not resolve that limitation. See [GitHub release authentication](https://docs.github.com/en/rest/releases/releases#create-a-release).
+Use the [shared app publisher](GITHUB_RELEASES.md#app-publication) for releases. Builds and uploads use read access to repository contents. Only the final release job creates a short-lived write token.
 
 The publisher regression runs the actual publication shell against a simulated GitHub CLI boundary, including credential rejection and upload cleanup. Run it with `python3 -m unittest discover -s .github/scripts/python/test -p swift_releaseTest.py -v`. It does not validate the value, expiry or access of a repository secret. Credential rotation remains the repository owner's responsibility.
 
 ## Reuse
 
-```yaml
-# build-pr.yml
-permissions:
-  contents: read
-
-jobs:
-  build:
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_swift_build_common.yml@<FULL_COMMIT_SHA>
-    with:
-      ref: ${{ github.event.pull_request.head.sha }}
-    secrets: inherit
-```
-
-```yaml
-# build-merge.yml
-permissions:
-  contents: read
-
-jobs:
-  snapshot:
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_swift_snapshot.yml@<FULL_COMMIT_SHA>
-    with:
-      ref: ${{ github.sha }}
-```
-
-```yaml
-# release.yml
-# yuna-release: true
-permissions:
-  actions: read
-  contents: write
-
-jobs:
-  release:
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_swift_release.yml@<FULL_COMMIT_SHA>
-    with:
-      force: ${{ inputs.force }}
-      macos_update_public_key: ${{ vars.MACOS_UPDATE_PUBLIC_KEY }}
-      release_notes_prefix: |
-        ## Compatibility
-
-        - Requires macOS 14 or later.
-    secrets: inherit
-```
+Pin the reusable [Swift workflow](.github/workflows/wc_swift_release.yml) to the same full commit SHA in `build-merge.yml` and `release.yml`. Use `mode: snapshot` for merges. Map the manual `macos_preflight` input to `preflight` when checked and `release` otherwise. Forward the app name and bundle ID in both callers. The workflow reads `vars.MACOS_UPDATE_PUBLIC_KEY` from the app repository. PR builds default to `check` and neither sign nor upload. Grant `actions: read` and `contents: read`. Never pass signing secrets to untrusted pull requests.
 
 `scripts/check.sh` is the repository's test entrypoint. `scripts/package.sh "${VERSION}"` must create the ZIP and DMG in `dist/`. The common workflow deliberately has no packaging knobs.
 
@@ -106,13 +59,23 @@ with a complete `release_notes_file`.
 
 Set the repository variable `MACOS_UPDATE_PUBLIC_KEY` and the repository secret `MACOS_UPDATE_PRIVATE_KEY` to one product-specific Ed25519 key pair. A release validates that the two keys match. Snapshot builds neither embed the public key nor use the private key.
 
-The common build removes the private update key before snapshot packaging. Repository secrets may be inherited by a pull-request workflow, but an unsigned snapshot must not fail because that key has no matching public release key.
+Only signed direct builds run the shared update check. It verifies key pairs in memory before tests. The Developer ID keychain exists only for packaging. PR checks and unsigned snapshots need neither signing key.
 
 The app package owns its Sparkle integration. It embeds the public key and feed URL, packages the Sparkle framework, writes a signed `appcast.xml` for the notarized DMG, and verifies that feed before upload. The common release workflow creates a draft, uploads every file in `dist`, then publishes it. If that upload or publication fails, it deletes its own draft and tag without deleting a pre-existing tag. The appcast and matching DMG therefore become visible together. This keeps product UI and package layout local while sharing key validation and publication.
 
 ### Signed update preflight
 
 The normal release workflow accepts `macos_preflight: true` only on a manual run of the default branch. It uses the same signing and notarization steps as a release. GitHub publication and both Apple Store jobs are skipped. The package script uses `MACOS_UPDATE_DOWNLOAD_URL_PREFIX` when set to sign a feed for the local test server without changing the app bundle or signed update payload.
+
+For a key rotation, stage `MACOS_UPDATE_NEXT_PRIVATE_KEY` and its matching
+`MACOS_UPDATE_NEXT_PUBLIC_KEY` only after updating the package script. The
+preflight app reads `appcast-v2.xml`. Copy the resolved Sparkle `sign_update`
+tool to `MACOS_UPDATE_BRIDGE_SIGNER` when set. The shared job signs the original
+feed with the current key. Both feeds must reference the same notarized disk
+image. The installed app must upgrade under the same Developer ID certificate.
+This test cannot switch production keys or publish its loopback feed.
+Keep the old key until the real bridge release and its signed feed have been
+verified. Later releases must preserve that exact public feed for older clients.
 
 The disposable runner installs the previous stable Sparkle package, seeds the fixture at `.github/macos-upgrade-profile.json`, and accepts Sparkle's native update prompt. The check requires a new process after installation, the candidate's signature and code hash, and the same stored preferences after relaunch. The fixture has a `values` object with real product preferences. Without `file` it targets the bundle's UserDefaults domain. For a JSON profile, `file` is relative to the runner account's `Library` directory. Only synthetic non-secret preferences belong in the fixture. The report proves the upgrade and persistence, not hardware permission behavior.
 

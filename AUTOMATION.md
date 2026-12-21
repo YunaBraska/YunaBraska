@@ -22,13 +22,13 @@ flowchart LR
 | Work | Runs in | Writer | Reason |
 | --- | --- | --- | --- |
 | Update Node dependencies | Source repository | Its scoped `GITHUB_TOKEN` | It rebuilds and tests that repository's `dist`, opens or recovers `bot/maintenance-node`, then dispatches its exact branch to `build-pr.yml`. |
-| Update shared workflow references | `YunaBraska/YunaBraska` | `BOT_TOKEN` | It opens one `bot/maintenance-workflow-pins-*` PR per repository, dispatches its normal PR build, and leaves the central weekly merge gate unchanged. |
+| Update shared workflow references | `YunaBraska/YunaBraska` | `BOT_TOKEN` | One `bot/maintenance-workflow-pins-*` PR per repository triggers the normal PR build. |
 | Sync an upstream Maven property or generated source | Source repository | Its scoped `GITHUB_TOKEN` | The shared upstream workflow reads a stable upstream release when a Maven property is configured, then always runs `mvn test` before it opens or safely recovers `bot/maintenance-upstream`. |
 | Merge green Dependabot and maintenance PRs | `YunaBraska/YunaBraska` | `BOT_TOKEN` | One authority across the organisation. |
 | Dispatch releases | `YunaBraska/YunaBraska` | `BOT_TOKEN` | Discovery and scheduling are central. |
 | Create tags, GitHub releases, packages, and Central coordinates | Source repository | Its scoped `GITHUB_TOKEN` | The release owns its own artifacts. |
 | Submit an existing Windows release asset to Chocolatey | Source repository | Its scoped `CHOCOLATEY_API_KEY` | The reusable publisher verifies the release checksum and performs a real local install before it pushes a package. |
-| Publish a Swift release whose workflow files differ from current `main` | Source repository | Its existing `RELEASE_TOKEN` | GitHub requires workflow-write authorization for the tested historical commit. See [Swift publisher authentication](SWIFT_CI_CD.md). |
+| Publish a tested app release | App repository | [GitHub App in the main-only release environment](GITHUB_RELEASES.md#app-publication) | One temporary token for the current repository. |
 | Update Homebrew casks and formulae | `YunaBraska/homebrew-tap` | Its `GITHUB_TOKEN` | The updater and tap are the same repository. |
 | Validate a maintenance PR | Source repository | Its `GITHUB_TOKEN` | The updater dispatches its existing PR-build workflow for the exact commit. |
 
@@ -46,18 +46,16 @@ keep their own triggers. Archived repositories are excluded.
 
 ## Shared workflow references
 
-Shared workflow references are immutable full commit IDs. Weekly maintenance updates
-them through the same tested maintenance-PR path instead of using a mutable branch
-reference. A repository without `build-pr.yml` is deliberately left untouched until
-it has the standard PR build. This keeps every workflow update reviewable and
-prevents a central change from bypassing the repository's own checks. An open
-workflow-reference PR first incorporates the app's current default branch. If
-only the old pins conflict, the app's current workflow is kept and repinned.
-A conflict involving product changes stays open for manual resolution. Before
-pushing, maintenance checks the actual app inputs and explicit secret names
-against the candidate reusable workflows. An incompatible update stays local. Updates
-use a normal push. The merge gate uses the latest PR-build result for that
-exact head and respects the app's branch rules without an administrator override.
+Weekly maintenance pins full commit IDs. It skips repositories without `build-pr.yml`.
+For new and existing app PRs, it checks the default branch's protection before pushing
+or merging. Only the GitHub Actions `CI` check should be required. A manual run
+reports `Verification` and cannot substitute for a PR build.
+
+Existing pin PRs incorporate the latest default branch first. Only pin conflicts
+are resolved automatically. Missing shared actions, incompatible workflow inputs
+or incompatible secret names block the push. Merge new shared actions first.
+The normal PR trigger runs once. Only the checked head can merge, without overrides.
+Use `workflow_refs_only` to skip merges.
 
 For shared Apple jobs, weekly maintenance compares [Apple releases](https://developer.apple.com/news/releases/rss/)
 with [GitHub runner images](https://github.com/actions/runner-images). A new `xcode-N` label
@@ -71,27 +69,16 @@ snapshot. Only the standard `release.yml` passes `stable_release: true`. The
 synchronization removes the obsolete `semver_strategy: snapshot` caller setting,
 so an old workflow cannot preserve a conflicting version rule.
 
-The organization-level pin synchronizer pushes with `BOT_TOKEN`, so GitHub's
-normal pull-request event starts `build-pr.yml`; it never starts a duplicate
-manual run. A manual dispatch is reserved for an existing pull request with no
-build, or a maintenance writer that uses `GITHUB_TOKEN`. It targets the
-maintenance branch itself, uses `github.sha` outside a pull-request event, and
-has no custom inputs.
-
-Manual maintenance can set `workflow_refs_only` to update those references
-without merging unrelated maintenance pull requests. Scheduled maintenance always
-runs both phases.
+The weekly release must find exactly one marked workflow. If a listed workflow
+cannot be read, that repository is skipped rather than guessing which one to run.
 
 App changes merged to main produce snapshot builds. Java snapshots publish only the reusable `*-SNAPSHOT` coordinate to Maven Central's snapshot endpoint and GitHub Packages. Native snapshots remain one-day Actions artifacts. After a successful snapshot, configured Apple apps send a separate signed build to internal TestFlight. This does not submit the app for public review. Tags, GitHub releases, Homebrew updates and Sparkle feeds are reserved for stable releases.
 
 ## Product pages
 
-Each product's `product-pages.yml` defines its product-page inputs. Every
-automatic code, test, package, PR-build, and snapshot caller ignores exactly
-that same path set. The Pages workflow alone validates those changes and deploys
-them after a merge. A pull request that changes source and product-page inputs
-runs both workflows. This keeps page editing fast without reducing code or
-package validation.
+Ready app PRs always report `CI`. A site-only change builds the Pages preview without
+compiling the app. A mixed change requires both checks. After merge, site-only
+changes deploy Pages without a snapshot or TestFlight upload.
 
 The [product catalog](.github/product-pages/_data/product_catalog.yml) supplies
 each site's platform labels and **More apps** menu. Describe what a person can
@@ -166,22 +153,16 @@ tests querying public GitHub APIs remain anonymous.
 
 ## Branch and release gates
 
-Every maintained product repository must protect `main` with a repository
-ruleset:
+Protect `main` against direct pushes, deletion and history rewrites. Require
+an up-to-date pull request before merging.
 
-- Pull requests are required. Direct pushes, branch deletion, and history
-  rewrites are blocked.
-- All jobs in that repository's production build matrix are required before a
-  pull request may merge. The required names come from the workflow run, not a
-  guessed generic list.
-- A release workflow runs only from the merged `main` commit. It starts after
-  the required checks succeed. A cancelled or failed release run is deleted
-  only after a green replacement has produced the same intended result.
+Apps using [app-check](.github/actions/app-check/check.py) require only `CI`
+from GitHub Actions. It verifies the jobs selected for the change. Requiring
+individual platform jobs would block site-only changes that skip those jobs.
+For other repositories, keep required checks in sync with the production matrix.
 
-The exact job matrix differs between Java, Node, and native products. The
-policy does not: each repository must require every job that produces or
-validates its shipping artifacts. When a workflow adds, removes, or renames a
-production job, update that repository's ruleset in the same pull request.
+Release only a checked commit from `main`. Delete a failed or cancelled run
+only after a successful replacement has produced the same intended result.
 
 ## Pull request review
 

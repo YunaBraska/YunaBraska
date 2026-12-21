@@ -19,10 +19,6 @@ on:
         description: Immutable stable package version.
         required: true
         type: string
-      release_tag:
-        description: GitHub release tag owning the Windows archive.
-        required: true
-        type: string
       asset_name:
         description: Windows ZIP asset on the GitHub release.
         required: true
@@ -42,10 +38,6 @@ on:
     secrets:
       CHOCOLATEY_API_KEY:
         required: false
-    outputs:
-      published:
-        description: Whether this run pushed the checked package to Chocolatey.
-        value: ${{ jobs.publish.outputs.published }}
 
 permissions: {}
 
@@ -55,11 +47,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-    outputs:
-      published: ${{ steps.package.outputs.published }}
     steps:
       - name: "🍫 Build, install and optionally publish Chocolatey package"
-        id: package
         shell: pwsh
         env:
           ASSET_NAME: ${{ inputs.asset_name }}
@@ -72,15 +61,14 @@ jobs:
           PACKAGE_VERSION: ${{ inputs.version }}
           PUBLISHER: ${{ inputs.publisher }}
           PROJECT_URL: ${{ inputs.project_url }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
 
           if ($env:PACKAGE_ID -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*$') { throw 'package_id must be a Chocolatey-safe identifier.' }
-          if ($env:PACKAGE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$') { throw 'version must be SemVer-compatible.' }
-          if ($env:RELEASE_TAG -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw 'release_tag contains unsupported characters.' }
+          $date = [DateTime]::ParseExact($env:PACKAGE_VERSION, 'yyyy.M.d', [CultureInfo]::InvariantCulture)
+          if ($date.ToString('yyyy.M.d', [CultureInfo]::InvariantCulture) -cne $env:PACKAGE_VERSION) { throw 'Expected a stable release date (YYYY.M.D).' }
           if ($env:ASSET_NAME -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$') { throw 'asset_name must name one ZIP file.' }
           if ($env:EXECUTABLE_PATH -notmatch '^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/ -]*\.exe$') { throw 'executable_path must be a safe path to an executable.' }
           if ($env:DISPLAY_NAME -notmatch '^[A-Za-z0-9][A-Za-z0-9 .-]{0,80}$') { throw 'display_name contains unsupported characters.' }
@@ -89,8 +77,8 @@ jobs:
           $projectUrl = [Uri]$env:PROJECT_URL
           if (!$projectUrl.IsAbsoluteUri -or $projectUrl.Scheme -ne 'https') { throw 'project_url must be an absolute HTTPS URL.' }
 
-          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json name,tagName,isDraft,isPrerelease,url | ConvertFrom-Json
-          if ($release.isDraft -or $release.isPrerelease -or $release.name -cne $release.tagName -or ($release.tagName -creplace '^v', '') -cne $env:PACKAGE_VERSION) {
+          $release = gh release view $env:PACKAGE_VERSION --repo $env:GITHUB_REPOSITORY --json name,tagName,isDraft,isPrerelease | ConvertFrom-Json
+          if ($release.isDraft -or $release.isPrerelease -or $release.name -cne $release.tagName -or $release.tagName -cne $env:PACKAGE_VERSION) {
             throw 'Chocolatey requires a published stable GitHub release matching the package version.'
           }
           $repo = gh repo view $env:GITHUB_REPOSITORY --json description,url | ConvertFrom-Json
@@ -99,7 +87,7 @@ jobs:
             throw 'Write a GitHub repository description of 30 to 4000 characters before publishing to Chocolatey (CPMR0032, CPMR0026).'
           }
           $workflowPath = ($env:GITHUB_WORKFLOW_REF -split '@', 2)[0].Substring($env:GITHUB_REPOSITORY.Length + 1)
-          $releaseUrl = "$($repo.url)/releases/download/$env:RELEASE_TAG"
+          $releaseUrl = "$($repo.url)/releases/download/$env:PACKAGE_VERSION"
           $work = Join-Path $env:RUNNER_TEMP "chocolatey-$env:PACKAGE_ID"
           $packageRoot = Join-Path $work 'package'
           $tools = Join-Path $packageRoot 'tools'
@@ -185,14 +173,11 @@ jobs:
           if (!(Test-Path -LiteralPath $installedExecutable -PathType Leaf)) { throw 'Chocolatey install did not provide the declared executable.' }
           choco uninstall $env:PACKAGE_ID --yes --no-progress --limit-output
 
-          $published = 'false'
           if ($env:CHOCOLATEY_API_KEY) {
             choco push $package.FullName --source 'https://push.chocolatey.org/' --api-key $env:CHOCOLATEY_API_KEY --no-progress --limit-output
-            $published = 'true'
           } else {
             Write-Host 'Chocolatey package verified. CHOCOLATEY_API_KEY is not configured, so it was not published.'
           }
-          "published=$published" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: "📦 Retain Chocolatey package"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -12,14 +13,109 @@ import unittest
 ROOT = Path(__file__).resolve().parents[4]
 
 
+class SparkleTransitionTest(unittest.TestCase):
+    def test_signed_feed_rejects_an_archive_for_another_architecture_before_signing(self):
+        import base64
+        import plistlib
+        import zipfile
+        script = ROOT / ".github/actions/apple-signing/sparkle/sparkle.py"
+        public = base64.b64encode(bytes(32)).decode()
+        env = dict(PATH=os.environ["PATH"], SPARKLE_ROOT="/unused", GITHUB_REPOSITORY="example/Mac",
+                   UPDATE_PRIVATE_KEY=base64.b64encode(bytes(range(32))).decode(), UPDATE_PUBLIC_KEY=public)
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "app.zip"
+            with zipfile.ZipFile(archive, "w") as package:
+                package.writestr("App.app/Contents/Info.plist", plistlib.dumps(dict(
+                    SUFeedURL="https://github.com/example/Mac/releases/latest/download/appcast-macos-arm64.xml",
+                    SUPublicEDKey=public, SURequireSignedFeed=True, SUVerifyUpdateBeforeExtraction=True)))
+            result = subprocess.run([sys.executable, "-I", script, "feed", archive, "--arch", "x64"],
+                                    text=True, env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Archive does not match", result.stderr)
+            self.assertNotIn(env["UPDATE_PRIVATE_KEY"], result.stdout + result.stderr)
+            self.assertEqual(list(Path(tmp).iterdir()), [archive])
+
+    def test_bridge_requires_the_new_feed_and_the_same_signed_disk_image(self):
+        check = runpy.run_path(str(ROOT / ".github/scripts/macos/sparkle-upgrade.py"))["check_bridge"]
+        url = "https://github.com/example/app/releases/latest/download/"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def feed(asset):
+                return f'<rss><channel><item><enclosure url="http://127.0.0.1:8765/{asset}"/></item></channel></rss>'
+            (root / "appcast.xml").write_text(feed("App.dmg"))
+            next_feed = root / "appcast-v2.xml"
+            next_feed.write_text(feed("App.dmg"))
+            check(root, url + "appcast.xml", url + "appcast-v2.xml")
+            for wrong in ("appcast.xml", "other.xml"):
+                with self.assertRaises(RuntimeError):
+                    check(root, url + "appcast.xml", url + wrong)
+            next_feed.write_text(feed("Other.dmg"))
+            with self.assertRaises(RuntimeError):
+                check(root, url + "appcast.xml", url + "appcast-v2.xml")
+
+    def test_only_the_staged_key_can_replace_a_key_under_the_same_certificate(self):
+        check = runpy.run_path(str(ROOT / ".github/scripts/macos/sparkle-upgrade.py"))["check_update_keys"]
+        for staged, candidate, same_cert, accepted in (
+            ("", "current", False, True),
+            ("", "other", True, False),
+            ("next", "current", True, False),
+            ("next", "other", True, False),
+            ("next", "next", False, False),
+            ("next", "next", True, True),
+        ):
+            with self.subTest(staged=staged, candidate=candidate, same_cert=same_cert):
+                if accepted:
+                    check("current", candidate, staged, same_cert)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        check("current", candidate, staged, same_cert)
+
+
 class SigningScopeTest(unittest.TestCase):
+    def test_update_signing_rejects_missing_or_mismatched_keys_without_writing_them(self):
+        import base64
+        action = (ROOT / ".github/actions/apple-signing/check-updates/action.yml").read_text()
+        check = textwrap.dedent(action.split("run: |\n", 1)[1])
+        def pair():
+            key = subprocess.check_output(["openssl", "genpkey", "-algorithm", "ED25519", "-outform", "DER"])
+            public = subprocess.check_output(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"], input=key)
+            return tuple(base64.b64encode(k[-32:]).decode() for k in (key, public))
+        seed, public = pair()
+        old, previous = pair()
+        for secret, key, bridge, prior, ready, valid in (
+            (seed, public, "", "", "true", True),
+            (seed + "\n", public, "", "", "true", True),
+            (seed, public, old, previous, "true", True),
+            (seed, public, "", previous, "true", False),
+            (seed, public, seed, previous, "true", False),
+            (seed, public, seed, public, "true", False),
+            (old, public, "", "", "true", False),
+            ("", public, "", "", "true", False),
+            ("not-base64", public, "", "", "true", False),
+            (seed, "", "", "", "true", False),
+            (seed, public, "", "", "false", False),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=tmp, MACOS_DISTRIBUTION_READY=ready,
+                           UPDATE_PRIVATE_KEY=secret, UPDATE_PUBLIC_KEY=key, BRIDGE_KEY=bridge, BRIDGE_PUBLIC_KEY=prior,
+                           BRIDGE_REQUIRED="true" if prior else "false")
+                result = subprocess.run([sys.executable, "-I", "-c", check], cwd=tmp, env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                for private in (seed, old):
+                    self.assertNotIn(private.encode(), result.stdout + result.stderr)
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_builds_share_job_scoped_signing_and_always_clean_up(self):
         for workflow in ("wc_cpp_macos_build", "wc_swift_build_common", "wc_dotnet_build_native"):
             with self.subTest(workflow=workflow):
                 source = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text()
                 self.assertIn("uses: $/.github/actions/apple-signing", source)
                 self.assertIn("MACOS_SIGNING_KEYCHAIN", source)
-                self.assertIn("uses: $/.github/actions/apple-signing/cleanup", source.split("if: always()")[-1])
+                cleanup = "uses: $/.github/actions/apple-signing/cleanup"
+                self.assertRegex(source, r"if: always\(\) && steps.signing.outputs.keychain != ''\s+" + re.escape(cleanup))
+                if workflow != "wc_dotnet_build_native":
+                    steps = ["🧪 Test", "id: signing", "📦 Package", cleanup, "📦 Upload Build Artifact"]
+                    self.assertEqual(sorted(steps, key=source.index), steps)
                 self.assertNotIn("security create-keychain", source)
                 self.assertNotIn("security default-keychain", source)
                 self.assertNotIn("security list-keychains", source)
@@ -134,15 +230,29 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/wc_app_delivery.yml", workflow)
         self.assertIn("artifact_name: build-workspace", workflow)
 
-    def publish(self, custom_token="", historical=False, fail_upload=False, existing_tag=False, version=VERSION,
+    def test_only_the_release_job_can_request_a_single_repository_token(self):
+        workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
+        other, release = workflow.split("\n  release:\n")
+        self.assertNotIn("RELEASE_APP_PRIVATE_KEY", other)
+        self.assertNotIn("RELEASE_TOKEN", workflow)
+        for expected in ("inputs.mode == 'release'", "name: app-release", "deployment: false",
+                         "uses: actions/create-github-app-token@", "client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}",
+                         "private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
+                         "repositories: ${{ github.event.repository.name }}",
+                         "permission-contents: write", "permission-workflows: write"):
+            self.assertIn(expected, release)
+        self.assertNotIn("skip-token-revoke", release)
+
+    def publish(self, custom_token=None, historical=False, fail_upload=False, existing_tag=False, version=VERSION,
                 assets=True, notes_file="", notes_prefix=""):
-        caller = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
-        publisher = (ROOT / ".github/workflows/wc_github_create_release.yml").read_text()
-        release_job = caller.split("\n  release:\n", 1)[1]
-        forwarded = re.search(r"^      RELEASE_TOKEN: \$\{\{ secrets.RELEASE_TOKEN \}\}$", release_job, re.MULTILINE)
+        workflow = "wc_github_create_release.yml" if custom_token is None else "wc_app_delivery.yml"
+        caller = (ROOT / ".github/workflows" / workflow).read_text()
+        publication = caller.split("uses: $/.github/actions/github-release\n", 1)[1]
+        publisher = (ROOT / ".github/actions/github-release/action.yml").read_text()
         values = {
             "github.token": "github-token",
-            "secrets.RELEASE_TOKEN": custom_token if forwarded else "",
+            "secrets.RELEASE_TOKEN": "",
+            "steps.publisher.outputs.token": custom_token,
             "github.repository": "example/app",
             "inputs.artifact_name": "build-workspace" if assets else "",
             "inputs.artifact_path": "dist",
@@ -157,11 +267,12 @@ class CanonicalReleaseTest(unittest.TestCase):
                 return next((values[key.strip()] for key in match[1].split("||") if values[key.strip()]), "")
             return re.sub(r"\$\{\{ (.*?) \}\}", expression, value)
 
-        step = publisher.split('      - name: "🏷️ GitHub Release', 1)[1]
-        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        values["inputs.token"] = render(re.search(r"(?m)^ +token: (.+)$", publication)[1])
+        step = publisher.split('    - name: "🏷️ GitHub Release', 1)[1]
+        script = textwrap.dedent(step.split("      run: |\n", 1)[1])
         environment = {"PATH": os.environ["PATH"]}
-        if "        env:\n" in step:
-            block = step.split("        env:\n", 1)[1].split("        run:", 1)[0]
+        if "      env:\n" in step:
+            block = step.split("      env:\n", 1)[1].split("      run:", 1)[0]
             for line in block.splitlines():
                 key, value = line.strip().split(": ", 1)
                 environment[key] = render(value)
@@ -190,7 +301,12 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertNotIn("expired-token", result.stdout + result.stderr)
         return result, state
 
-    def test_historical_revision_uses_existing_publisher_token(self):
+    def test_missing_installation_token_does_not_use_the_default_token(self):
+        result, state = self.publish("")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["calls"], [])
+
+    def test_historical_revision_uses_installation_token(self):
         result, state = self.publish("publisher-token", historical=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(state["published"])
@@ -226,11 +342,17 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertNotIn("--cleanup-tag", state["calls"][-1]["args"])
 
     def test_snapshot_never_creates_a_github_release(self):
-        for version in ("2026.011.16", "2026.11.16-SNAPSHOT", "2026.11.16-snapshot.1"):
+        for version in ("2026.011.16", "2026.11.16-SNAPSHOT", "2026.11.16-snapshot.1", "2026.11.16\ninvalid"):
             with self.subTest(version=version):
                 result, state = self.publish(version=version)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(state["calls"], [])
+
+    def test_release_notes_are_not_uploaded_as_a_download(self):
+        result, state = self.publish(notes_file="notes.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        upload, = [call for call in state["calls"] if call["args"][:2] == ["release", "upload"]]
+        self.assertNotIn("dist/notes.md", upload["args"])
 
     def test_release_without_assets_publishes_the_exact_version(self):
         result, state = self.publish(assets=False)

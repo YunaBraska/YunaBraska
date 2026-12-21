@@ -4,7 +4,7 @@ One stable version has one identity. The Git tag, GitHub Release title, artifact
 filenames and package version use that exact version. A product name is never
 prepended or appended to the GitHub Release title.
 
-`wc_github_create_release.yml` owns the public GitHub Release. It accepts only
+The shared `github-release` action owns publication. It accepts only
 valid SemVer with an optional `v` prefix and prerelease suffix. It rejects
 `*-snapshot`, regardless of letter case. A snapshot may publish to a snapshot package registry but never
 creates a Git tag or GitHub Release.
@@ -15,12 +15,28 @@ The shared publisher then creates a draft with the exact version as its title,
 uploads every prepared asset, and publishes only after upload succeeds. If a
 new publication fails, it removes its draft and new tag.
 
-Call the publisher with `contents: write`. Node releases have no artifact to
-download. Artifacts from the current run use the native Actions download.
-Only callers that pass a different build `run_id` also need `actions: read`.
+Non-app callers use `wc_github_create_release.yml` with `contents: write`.
+Only downloads from a different build `run_id` also need `actions: read`.
 
-This separation keeps package layout product-specific while version identity,
-publication order, rollback, and snapshot policy have one owner.
+## App publication
+
+Swift and native apps use `wc_app_delivery.yml`. Configure an `app-release`
+environment in each app repository. Restrict it to the `main` branch, with
+no tags or administrator bypass. Set the environment variable
+`RELEASE_APP_CLIENT_ID` and environment secret `RELEASE_APP_PRIVATE_KEY`
+(raw PEM) for the same private GitHub App. Install it only on approved app
+repositories. Keep the key out of repository-wide secrets and build jobs.
+
+Only the release job requests a token scoped to the calling repository.
+It needs Contents and Workflows write access to [publish a tested commit](https://docs.github.com/en/rest/releases/releases#create-a-release)
+even when workflow files on main have changed. The token is revoked after
+the job. Missing credentials fail publication without a fallback. Snapshots
+and preflights never request this token.
+
+A repository token cannot publish to another app. The shared private key
+can mint tokens for all installed repositories, so protect the workflows on
+main in every app. Rotate the key across all environments before revoking
+the previous key.
 
 ## Send an existing release to a store
 

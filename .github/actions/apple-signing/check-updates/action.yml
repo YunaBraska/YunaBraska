@@ -1,0 +1,31 @@
+name: Check update signing
+description: Validate distribution readiness and Sparkle keys before building a direct download.
+runs:
+  using: composite
+  steps:
+    - shell: python3 -I {0}
+      run: |
+        import base64, os, subprocess
+
+        def verify(private, public):
+            try:
+                seed = base64.b64decode(private.strip(), validate=True)
+            except ValueError:
+                raise SystemExit("Invalid Sparkle key encoding") from None
+            if len(seed) != 32 or not public:
+                raise SystemExit("Missing or invalid Sparkle key pair")
+            # PKCS#8 Ed25519 seed. Pass it to OpenSSL on stdin, never through a file or argument.
+            result = subprocess.run(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"],
+                                    input=bytes.fromhex("302e020100300506032b657004220420") + seed,
+                                    env={"PATH": os.environ["PATH"]}, capture_output=True, check=True)
+            if base64.b64encode(result.stdout[-32:]).decode() != public:
+                raise SystemExit("Sparkle private/public key mismatch")
+
+        if os.environ.get("MACOS_DISTRIBUTION_READY") != "true":
+            raise SystemExit("Direct downloads require Developer ID and notarization credentials")
+        current = os.environ["UPDATE_PUBLIC_KEY"]
+        verify(os.environ["UPDATE_PRIVATE_KEY"], current)
+        if os.environ.get("BRIDGE_REQUIRED") == "true":
+            if current == os.environ.get("BRIDGE_PUBLIC_KEY"):
+                raise SystemExit("A Sparkle rotation requires a different key")
+            verify(os.environ.get("BRIDGE_KEY", ""), os.environ.get("BRIDGE_PUBLIC_KEY", ""))

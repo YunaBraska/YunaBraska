@@ -1,0 +1,28 @@
+name: App build version
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Validate the planned date or choose today for a standalone build.
+        type: string
+    outputs:
+      version:
+        value: ${{ jobs.date.outputs.version }}
+      build_number:
+        value: ${{ jobs.date.outputs.build_number }}
+
+permissions: {}
+
+jobs:
+  date:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      version: ${{ steps.date.outputs.version }}
+      build_number: ${{ steps.date.outputs.build_number }}
+    steps:
+      - id: date
+        uses: $/.github/actions/app-version
+        with:
+          version: ${{ inputs.version }}

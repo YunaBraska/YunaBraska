@@ -73,6 +73,21 @@ def signed_identity(app):
     return metadata, details
 
 
+def check_update_keys(current, candidate, staged, same_certificate):
+    require(current and candidate == (staged or current), "Unexpected Sparkle key")
+    if staged:
+        require(current != staged and same_certificate,
+                "A Sparkle rotation requires a different key and the same Developer ID certificate")
+
+
+def check_bridge(directory, old_url, new_url):
+    require(old_url.endswith("/appcast.xml") and new_url == old_url.removesuffix(FEED) + "appcast-v2.xml",
+            "The bridge must move the app to its new signed feed")
+    previous = asset_name(directory / FEED, loopback=True)
+    require(previous.endswith(".dmg") and previous == asset_name(directory / "appcast-v2.xml", loopback=True),
+            "Both signed feeds must deliver the same disk image")
+
+
 def check_profile(profile, identifier, *, seed):
     fixture = json.loads(profile.read_text())
     values = fixture["values"]
@@ -124,9 +139,18 @@ def upgrade(baseline, candidate, profile, report):
         old, old_signature = signed_identity(installed)
         new, new_signature = signed_identity(expected)
         identifier = old["CFBundleIdentifier"]
-        require(identifier == new["CFBundleIdentifier"] and old["SUPublicEDKey"] == new["SUPublicEDKey"],
-                "The update changes bundle or Sparkle key identity")
+        require(identifier == new["CFBundleIdentifier"], "The update changes bundle identity")
         require(old_signature["TeamIdentifier"] == new_signature["TeamIdentifier"], "The Developer ID team changed")
+        staged = os.environ.get("MACOS_UPDATE_NEXT_PUBLIC_KEY", "")
+        same_certificate = False
+        if staged:
+            check_bridge(candidate, old["SUFeedURL"], new["SUFeedURL"])
+            for setting in ("SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction"):
+                require(not old.get(setting) or new.get(setting) is True, f"Rotation disabled {setting}")
+            for app, prefix in ((installed, "old"), (expected, "new")):
+                run("codesign", "--display", f"--extract-certificates={root / prefix}", app)
+            same_certificate = (root / "old0").read_bytes() == (root / "new0").read_bytes()
+        check_update_keys(old["SUPublicEDKey"], new["SUPublicEDKey"], staged, same_certificate)
         version = new["CFBundleVersion"]
         require(tuple(map(int, version.split("."))) > tuple(map(int, old["CFBundleVersion"].split("."))),
                 "The candidate must be newer than the last stable package")
@@ -150,6 +174,9 @@ def upgrade(baseline, candidate, profile, report):
         proof = {"from": old["CFBundleShortVersionString"], "to": new["CFBundleShortVersionString"],
                  "from_build": old["CFBundleVersion"], "to_build": version, "payload_sha256": digest,
                  "sparkle_install": "passed", "relaunch": "passed", "saved_preferences": "passed"}
+        if staged:
+            proof["key_rotation"] = "passed"
+            proof["same_developer_certificate"] = same_certificate
         (report / "result.json").write_text(json.dumps(proof, indent=2) + "\n")
         print(json.dumps(proof))
 

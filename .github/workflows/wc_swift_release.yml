@@ -10,9 +10,6 @@ on:
         type: boolean
       release_notes_prefix:
         type: string
-      macos_update_public_key:
-        type: string
-        required: true
       app_store_app_name:
         type: string
         required: true
@@ -32,13 +29,16 @@ jobs:
     if: needs.plan.outputs.mode != ''
     uses: ./.github/workflows/wc_swift_build_common.yml
     with:
-      ref: ${{ github.sha }}
       version: ${{ needs.plan.outputs.version }}
-      dry_run: ${{ needs.plan.outputs.mode == 'snapshot' }}
-      upload_artifact: true
-      macos_update_public_key: ${{ inputs.macos_update_public_key }}
-      macos_preflight: ${{ needs.plan.outputs.mode == 'preflight' }}
-    secrets: inherit
+      mode: ${{ needs.plan.outputs.mode }}
+    secrets:
+      MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+      MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+      MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+      MACOS_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && 'MACOS_UPDATE_NEXT_PRIVATE_KEY' || 'MACOS_UPDATE_PRIVATE_KEY'] }}
+      MACOS_UPDATE_BRIDGE_KEY: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
 
   macos-upgrade:
     needs: build
@@ -51,7 +51,9 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
-          ref: ${{ needs.build.outputs.commit_sha }}
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/macos-upgrade-profile.json
+          sparse-checkout-cone-mode: false
           path: product
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -80,6 +82,8 @@ jobs:
           gh release download "$tag" --dir "$root" --pattern "$asset"
       - name: Install update and verify the existing profile
         shell: sh
+        env:
+          MACOS_UPDATE_NEXT_PUBLIC_KEY: ${{ vars.MACOS_UPDATE_NEXT_PUBLIC_KEY }}
         run: |
           set -eu
           python3 workflows/.github/scripts/macos/sparkle-upgrade.py \

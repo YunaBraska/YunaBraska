@@ -10,6 +10,34 @@ WORKFLOW = Path(__file__).resolve().parents[3] / "workflows/weekly-releases.yml"
 
 
 class WeeklyRelease(unittest.TestCase):
+    def test_weekly_git_never_embeds_credentials_in_clone_urls(self):
+        for path in WORKFLOW.parent.glob("weekly-*.yml"):
+            self.assertNotIn("@github.com/", path.read_text(), path.name)
+
+    def test_compare_without_checkout_preserves_app_release_rules(self):
+        repo = self.root / "source"
+        repo.mkdir()
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                           cwd=repo, check=True)
+        git("init", "-q", "--initial-branch=main")
+        git("config", "uploadpack.allowFilter", "true")
+        git("config", "--file", str(self.root / "config"), f"url.{repo.as_uri()}.insteadOf", "https://github.com/YunaBraska/podlord.git")
+        (self.root / "releases.tsv").write_text("YunaBraska/podlord\tmain\t.github/workflows/release.yml\n")
+        for file in (".github/workflows/product-pages.yml", "docs/Page/index.md", "docs/Page/_data/oauth.yml"):
+            path = repo / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            git("add", ".")
+            git("commit", "-qm", file)
+            if file.startswith(".github"):
+                git("tag", "2026.1.1")
+                continue
+            result = self.step("dispatch", GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_GLOBAL=str(self.root / "config"),
+                               GITHUB_WORKSPACE=str(WORKFLOW.parents[2]), TAG="2026.1.1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual("/dispatches" in self.calls.read_text(), file.endswith("oauth.yml"))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -21,13 +49,15 @@ class WeeklyRelease(unittest.TestCase):
 echo "$*" >> "$CALLS"
 case "$*" in
   "repo list "*) printf 'YunaBraska/Sentrio\\tmain\\nYunaBraska/podlord\\tmain\\n' ;;
-  *contents/.github/workflows/release.yml*) echo '# yuna-release: true' ;;
-  *contents/.github/workflows?ref=main*) echo '.github/workflows/release.yml' ;;
+  *contents/.github/workflows/release.yml*|*contents/.github/workflows/other.yml*) echo '# yuna-release: true' ;;
+  *contents/.github/workflows?ref=main*) printf '.github/workflows/release.yml\\n%s\\n' "$EXTRA" ;;
   *weekly-releases.yml/runs*) echo 11 ;;
   *actions/runs/11/jobs*) printf '%s\\n' "$PRIOR" ;;
   "release list --repo YunaBraska/podlord "*|"release list --repo YunaBraska/SquadSpeak "*) printf '%s\\n' "$TAG" ;;
   *actions/workflows/release.yml/dispatches*) echo 42 ;;
-  *actions/runs/42/jobs*) echo "${PUBLISHED:-true}" ;;
+  *actions/runs/42/jobs*)
+    jq -n --arg name "${JOB:-delivery / delivery / release}" --arg conclusion "${PUBLISHED:-success}" \
+      '{jobs: [{name: $name, conclusion: $conclusion}]}' | jq -r "$4" ;;
   *actions/runs/42*)
     if [ "$WAIT" = yes ] && [ ! -f waited ]; then touch waited; echo pending:abc
     else echo "${STATE:-success}:abc"; fi ;;
@@ -116,7 +146,8 @@ esac
 
     def test_store_skips_failed_unpublished_unrelated_unchanged_and_replayed_runs(self):
         self.tap()
-        for overrides in [{"STATE": "failure"}, {"STATE": "cancelled"}, {"PUBLISHED": "false"},
+        for overrides in [{"STATE": "failure"}, {"STATE": "cancelled"}, {"PUBLISHED": "skipped"},
+                          {"JOB": "delivery / verify / Linux · release"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
                           {"TAG": "2026.12.8"}, {"GITHUB_RUN_ATTEMPT": "2"}, {"COMMIT": "another"}]:
             with self.subTest(overrides=overrides):
                 result = self.step("notify", RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42]]),
@@ -131,6 +162,12 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.calls.read_text().count("/dispatches"), len(runs))
             self.assertEqual(json.loads(self.out.read_text().splitlines()[-1].removeprefix("runs=")), runs)
+
+    def test_incomplete_or_ambiguous_workflow_list_does_not_select_a_release(self):
+        for extra in ("other.yml", "unreadable.yml"):
+            result = self.step("discover", EXTRA=".github/workflows/" + extra)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((self.root / "releases.tsv").read_text(), "")
 
     def test_exact_product_or_no_dispatch_on_typo(self):
         for requested, count in [("podlord", 1), ("podlorrd", 0), ("*", 2), ("", 0)]:

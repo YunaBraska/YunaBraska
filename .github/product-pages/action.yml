@@ -1,0 +1,19 @@
+name: Stage product catalog
+description: Stage the shared site files and select the checker from this workflow revision.
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      run: |
+        set -eu
+        for dir in _data _includes assets; do
+          target="$PAGE_SOURCE/$dir"
+          test ! -L "$target"
+          mkdir -p "$target"
+          for file in "$GITHUB_ACTION_PATH/$dir/"*; do
+            dest="$target/${file##*/}"
+            test ! -e "$dest" && test ! -L "$dest" || { echo "Product catalog conflict: $dest" >&2; exit 1; }
+            install -m 644 "$file" "$dest"
+          done
+        done
+        printf 'PAGE_CHECKER=%s/check-listing.py\n' "$GITHUB_ACTION_PATH" >> "$GITHUB_ENV"

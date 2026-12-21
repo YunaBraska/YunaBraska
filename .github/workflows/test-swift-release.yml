@@ -8,6 +8,8 @@ on:
       - .github/workflows/wc_app_plan.yml
       - .github/workflows/wc_app_delivery.yml
       - .github/actions/apple-signing/**
+      - .github/actions/cache-inputs/**
+      - .github/workflows/wc_cpp_linux_build.yml
       - .github/workflows/wc_cpp_macos_build.yml
       - .github/workflows/wc_dotnet_build_native.yml
       - .github/actions/app-version/**
@@ -17,15 +19,17 @@ on:
       - .github/scripts/python/test/app_languagesTest.py
       - .github/scripts/python/test/app_releaseTest.py
       - .github/workflows/wc_swift_release.yml
-      - .github/workflows/wc_swift_create_github_release.yml
       - .github/workflows/wc_github_create_release.yml
+      - .github/actions/github-release/**
       - .github/workflows/test-swift-release.yml
       - .github/scripts/python/test/swift_releaseTest.py
+      - .github/scripts/macos/sparkle-upgrade.*
       - .github/workflows/wc_swift_build_common.yml
       - .github/workflows/wc_app_changes.yml
       - .github/scripts/python/test/app_changesTest.py
       - .github/workflows/wc_product_pages.yml
       - .github/workflows/wc_build_pages.yml
+      - .github/product-pages/action.yml
       - .github/product-pages/check-listing.py
       - .github/scripts/python/test/store_listingTest.py
       - .github/actions/store-candidate/**
@@ -59,16 +63,48 @@ jobs:
           NOTARY_ISSUER: ''
       - name: Verify the unsigned build needs no keychain
         run: test '${{ steps.unsigned.outputs.identity }}' = - && test -z '${{ steps.unsigned.outputs.keychain }}${{ steps.unsigned.outputs.notary_profile }}'
+      - id: files
+        uses: $/.github/actions/cache-inputs
+        env:
+          CACHE_INPUTS: '["LICENSE", "LICENSE"]'
+      - id: invalid
+        continue-on-error: true
+        uses: $/.github/actions/cache-inputs
+        env:
+          CACHE_INPUTS: '"*.md"'
+      - id: incomplete
+        continue-on-error: true
+        uses: $/.github/actions/cache-inputs
+        env:
+          CACHE_INPUTS: '["LICENSE", "missing-dependency/*.patch"]'
+      - name: Check native cache fingerprint and reject malformed or incomplete lists
+        run: |
+          expected=$( { printf 'LICENSE\0'; cat LICENSE; } | sha256sum | cut -d ' ' -f1)
+          test '${{ steps.files.outputs.digest }}' = "$expected"
+          test '${{ steps.invalid.outcome }}' = failure
+          test '${{ steps.incomplete.outcome }}' = failure
+          test -z '${{ steps.invalid.outputs.digest }}${{ steps.incomplete.outputs.digest }}'
       - name: Check app languages for Swift and Qt
         run: python3 -m unittest discover -s .github/scripts/python/test -p app_languagesTest.py -v
       - name: Check release decisions against real Git history
         run: python3 -m unittest discover -s .github/scripts/python/test -p app_releaseTest.py -v
       - name: Verify publisher authentication and failure cleanup
         run: python3 -m unittest discover -s .github/scripts/python/test -p swift_releaseTest.py -v
+      - uses: $/.github/product-pages
+        env:
+          PAGE_SOURCE: ${{ runner.temp }}/site
       - name: Check public site and App Store diagnostics
-        run: python3 -m unittest discover -s .github/scripts/python/test -p store_listingTest.py -v
+        run: |
+          cmp "$PAGE_CHECKER" .github/product-pages/check-listing.py
+          cmp "$RUNNER_TEMP/site/_data/product_catalog.yml" .github/product-pages/_data/product_catalog.yml
+          python3 -m unittest discover -s .github/scripts/python/test -p store_listingTest.py -v
       - name: Check documentation-only and mixed changes
         run: python3 -m unittest discover -s .github/scripts/python/test -p app_changesTest.py -v
-      - uses: ./.github/actions/store-candidate/setup
+      - id: setup
+        uses: $/.github/actions/store-candidate/setup
       - name: Check TestFlight build selection without live credentials
-        run: '"$STORE_PYTHON" -I -m unittest discover -s .github/scripts/python/test -p store_candidateTest.py -v'
+        env:
+          CANDIDATE: ${{ steps.setup.outputs.candidate }}
+        run: |
+          cmp "$CANDIDATE" .github/actions/store-candidate/candidate.py
+          "$STORE_PYTHON" -I -m unittest discover -s .github/scripts/python/test -p store_candidateTest.py -v
