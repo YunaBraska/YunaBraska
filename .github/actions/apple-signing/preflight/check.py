@@ -25,23 +25,37 @@ def check():
         raise SystemExit("Expected a built .app directory.")
     source = source.resolve()
 
-    mac = (source / "Contents/Info.plist").is_file()
-    profile = Path("Contents/embedded.provisionprofile" if mac else "embedded.mobileprovision")
-    installer = os.environ.get("INSTALLER_CERTIFICATE")
-    entitlements = os.environ.get("ENTITLEMENTS")
-    store = bool(installer) or not mac or (source / profile).exists()
-    if store and not ((source / profile).is_file() and entitlements):
-        raise SystemExit("Store checks require an embedded profile and app entitlements.")
-    if installer and not mac:
-        raise SystemExit("Installer signing requires a macOS app.")
     if not os.environ.get("CERTIFICATE") or not os.environ.get("CERTIFICATE_PASSWORD"):
         raise SystemExit("A signing certificate and password are required.")
 
-    temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    temp = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()).resolve(strict=True)
     if temp.is_relative_to(source):
         raise SystemExit("The temporary directory must be outside the app.")
     with tempfile.TemporaryDirectory(prefix="apple-signing-check.", dir=temp) as folder:
         work = Path(folder)
+        app = work / source.name
+        shutil.copytree(source, app, symlinks=True)
+        for path in app.rglob("*"):
+            if path.is_symlink() and not path.resolve(strict=True).is_relative_to(app):
+                raise SystemExit("Refusing to sign a link outside the app copy.")
+
+        mac = (app / "Contents/Info.plist").is_file()
+        profile = Path("Contents/embedded.provisionprofile" if mac else "embedded.mobileprovision")
+        installer = os.environ.get("INSTALLER_CERTIFICATE")
+        entitlements = os.environ.get("ENTITLEMENTS")
+        permissions = Path(entitlements).read_bytes() if entitlements else None
+        expected = plistlib.loads(permissions) if permissions is not None else {}
+        app_id = "com.apple.application-identifier" if mac else "application-identifier"
+        store = bool(installer) or not mac or (app / profile).exists() or app_id in expected
+        if store:
+            if not (app / profile).is_file() or not entitlements:
+                raise SystemExit("Store checks require an embedded profile and app entitlements.")
+            bundle = plistlib.loads((app / profile.parent / "Info.plist").read_bytes())["CFBundleIdentifier"]
+            if not bundle or expected.get(app_id, "").partition(".")[2] != bundle:
+                raise SystemExit("The App ID must match the complete bundle identifier.")
+        if installer and not mac:
+            raise SystemExit("Installer signing requires a macOS app.")
+
         signer = work / "rcodesign"
         shutil.copyfile(os.environ["RCODESIGN"], signer)
         if hashlib.sha256(signer.read_bytes()).hexdigest() not in DIGESTS:
@@ -58,30 +72,24 @@ def check():
 
         def sign(path, certificate, *flags):
             with tempfile.TemporaryDirectory(dir=work) as private:
-                key = Path(private) / "key.p12"
+                archive = Path(private) / "key.p12"
                 password = Path(private) / "password"
-                key.write_bytes(base64.b64decode("".join(certificate.split()), validate=True))
+                archive.write_bytes(base64.b64decode("".join(certificate.split()), validate=True))
                 password.write_bytes(os.environ["CERTIFICATE_PASSWORD"].encode())
                 run(signer, "-C", "/dev/null", "sign", "--timestamp-url", "none",
-                    "--p12-file", key, "--p12-password-file", password, *flags, path)
+                    "--p12-file", archive, "--p12-password-file", password, *flags, path)
 
-        app = work / source.name
-        shutil.copytree(source, app, symlinks=True)
-        for path in app.rglob("*"):
-            if path.is_symlink() and not path.resolve(strict=True).is_relative_to(app):
-                raise SystemExit("Refusing to sign a link outside the app copy.")
         flags = ["--code-signature-flags", "runtime"] if mac else []
-        if entitlements:
-            permissions = work / "entitlements.plist"
-            permissions.write_bytes(Path(entitlements).read_bytes())
-            expected = plistlib.loads(permissions.read_bytes())
-            flags.extend(["--entitlements-xml-file", permissions])
+        if permissions is not None:
+            plist = work / "entitlements.plist"
+            plist.write_bytes(permissions)
+            flags.extend(["--entitlements-xml-file", plist])
         sign(app, os.environ["CERTIFICATE"], *flags)
         run("codesign", "--verify", "--deep", "--strict", app)
         run("codesign", "--display", "--extract-certificates=signer", app)
         if not (work / "signer0").is_file():
             raise SystemExit("Missing signing certificate.")
-        if entitlements:
+        if permissions is not None:
             actual = plistlib.loads(run("codesign", "--display", "--xml", "--entitlements", "-", app))
             if actual != expected:
                 raise SystemExit("Signed entitlements differ from the requested values.")
@@ -95,11 +103,7 @@ def check():
                 raise SystemExit("The provisioning profile has expired.")
             if (work / "signer0").read_bytes() not in metadata["DeveloperCertificates"]:
                 raise SystemExit("The signing certificate is not in the provisioning profile.")
-            info = app / profile.parent / "Info.plist"
-            bundle = plistlib.loads(info.read_bytes())["CFBundleIdentifier"]
-            key = "com.apple.application-identifier" if mac else "application-identifier"
-            identifier = metadata["Entitlements"][key]
-            if (actual.get(key) != identifier or not identifier.endswith("." + bundle)
+            if (actual[app_id] != metadata["Entitlements"][app_id]
                     or actual.get("com.apple.developer.team-identifier") not in metadata["TeamIdentifier"]):
                 raise SystemExit("The signed app and provisioning profile must match the same app and team.")
         print("App signature verified.")

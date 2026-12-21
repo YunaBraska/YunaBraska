@@ -234,9 +234,9 @@ class IsolatedSigningTest(unittest.TestCase):
             "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0.0",
         }))
 
-    def run_check(self, signer, certificate, password):
-        env = dict(APP=str(self.app), RUNNER_TEMP=str(self.work), RCODESIGN=signer,
-                   CERTIFICATE=certificate, CERTIFICATE_PASSWORD=password)
+    def run_check(self, signer, certificate, password, **options):
+        env = dict(APP=str(self.app), TMPDIR=str(self.work), RCODESIGN=signer,
+                   CERTIFICATE=certificate, CERTIFICATE_PASSWORD=password, **options)
         result = subprocess.run([sys.executable, "-I", self.script], env=env, text=True, capture_output=True)
         self.assertNotIn(password, result.stdout + result.stderr)
         self.assertNotIn(certificate, result.stdout + result.stderr)
@@ -246,9 +246,26 @@ class IsolatedSigningTest(unittest.TestCase):
         return result
 
     def test_refuses_an_unverified_signer(self):
-        result = self.run_check("/usr/bin/true", "test-certificate", "test-password")
+        result = self.run_check("/usr/bin/true", "test-certificate", "test-password", RUNNER_TEMP=str(self.work))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Unexpected rcodesign binary", result.stderr)
+
+    def test_mac_store_identity_cannot_fall_back_to_direct_signing(self):
+        permissions = self.work / "Store.entitlements"
+        permissions.write_bytes(plistlib.dumps({"com.apple.application-identifier": "EXAMPLE123.example.test"}))
+        result = self.run_check("/usr/bin/true", "test-certificate", "test-password",
+                                RUNNER_TEMP=str(self.work), ENTITLEMENTS=str(permissions))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("require an embedded profile", result.stderr)
+
+    def test_bundle_must_match_the_whole_app_id_after_the_prefix(self):
+        permissions = self.work / "Store.entitlements"
+        permissions.write_bytes(plistlib.dumps({"com.apple.application-identifier": "EXAMPLE123.other.example.test"}))
+        (self.app / "Contents/embedded.provisionprofile").touch()
+        result = self.run_check("/usr/bin/true", "test-certificate", "test-password",
+                                RUNNER_TEMP=str(self.work), ENTITLEMENTS=str(permissions))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("bundle identifier", result.stderr)
 
     @unittest.skipUnless(os.environ.get("RCODESIGN"), "Set RCODESIGN to the official binary to test signing")
     def test_signs_only_the_copy_and_cleans_up_on_success_and_bad_password(self):

@@ -83,7 +83,18 @@ Run it only with trusted code on a Mac. The signing tool can read the private ke
 
 1. Extract the [official rcodesign 0.29.0 macOS archive](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0) for your Mac. The check verifies the executable's SHA-256 before use.
 2. Build the app. For Store builds, embed its provisioning profile and prepare the final entitlements plist.
-3. Pin the action to the reviewed commit. This example checks a direct Mac download.
+3. Use the same check from a local terminal or a trusted workflow.
+
+From the shared workflows checkout on a Mac, with the two certificate variables already loaded from trusted local storage:
+
+```sh
+APP=/path/to/Example.app RCODESIGN=/path/to/rcodesign \
+  CERTIFICATE="$MACOS_SIGNING_CERTIFICATE" CERTIFICATE_PASSWORD="$MACOS_SIGNING_CERTIFICATE_PASSWORD" \
+  python3 -I .github/actions/apple-signing/preflight/check.py
+```
+
+No Actions runner is required. For Store builds set `ENTITLEMENTS` to the final plist and use the certificate variables below.
+In a workflow, pin the action to the reviewed commit. This example checks a direct Mac download.
 
 ```yaml
 - uses: YunaBraska/YunaBraska/.github/actions/apple-signing/preflight@<commit>
