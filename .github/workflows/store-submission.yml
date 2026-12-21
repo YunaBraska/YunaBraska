@@ -73,7 +73,7 @@ jobs:
                | select(.workflow_run.id as $id | $runs | index($id))]
               | if length == 1 then .[0] | [.id, .workflow_run.id] | @tsv else error("Expected one unexpired stable MSIX artifact") end')
             read -r artifact run <<< "$id"
-            gh api "$repo/actions/runs/$run/jobs?per_page=100" | jq -e 'any(.jobs[]; (.name | endswith("release / release")) and .conclusion == "success")'
+            gh api "$repo/actions/runs/$run/jobs?per_page=100" | jq -e 'any(.jobs[]; (.name | endswith(" / release")) and .conclusion == "success")'
             printf 'artifact=%s\nrun=%s\nproduct=%s\nidentity=%s\n' "$artifact" "$run" "$product" "$identity" >> "$GITHUB_OUTPUT"
           else
             bundle=$(product_file docs/app-store/metadata.md | awk -F'`' '/^\| Bundle ID \| / {print $2}')

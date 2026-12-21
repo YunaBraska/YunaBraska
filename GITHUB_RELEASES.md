@@ -43,7 +43,8 @@ the previous key.
 Use [Store submission](https://github.com/YunaBraska/YunaBraska/actions/workflows/store-submission.yml)
 on `main`. Choose the product, platform and latest stable version. Leave
 `submit` off to preview. Run again with `submit` on only after checking the
-candidate. A snapshot, preflight or Monday dispatch cannot submit a review.
+candidate. Snapshots and preflights never submit a review. Apple submissions
+always require an explicit request.
 Do not retry after an ambiguous response until the store status is known.
 
 - **Apple:** Prepare the version in App Store Connect and add it to a new
@@ -59,7 +60,9 @@ Do not retry after an ambiguous response until the store status is known.
   architecture. Preview needs no Partner Center credentials. For an existing
   live product with no pending draft, configure the [Partner Center application](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
   and `AZURE_AD_TENANT_ID`, `SELLER_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
-  `AZURE_AD_APPLICATION_SECRET`. The Store CLI publishes the verified package.
+  `AZURE_AD_APPLICATION_SECRET`. The Store CLI submits the verified package.
+  The [Monday dispatcher](AUTOMATION.md#microsoft-store-updates)
+  also starts this workflow for new PodLord and SquadSpeak stable releases.
 
 Keep these credentials only in the central repository. Product workflows
 do not receive review credentials. Never enter credentials as run inputs.
