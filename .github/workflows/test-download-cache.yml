@@ -5,6 +5,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - .github/actions/cache-download/**
+      - .github/actions/apple-signing/sparkle/action.yml
       - .github/workflows/test-download-cache.yml
       - .github/workflows/wc_java_build_common.yml
       - .github/workflows/wc_java_release.yml
@@ -48,3 +49,10 @@ jobs:
           RESULT: ${{ steps.mismatch.outcome }}
           FILE: ${{ steps.mismatch.outputs.path }}
         run: test "$RESULT" = failure && test -z "$FILE"
+      - name: Prepare the update SDK from the verified archive
+        uses: ./.github/actions/apple-signing/sparkle
+      - name: Check the extracted framework and signing tools
+        run: |
+          test -f "$SPARKLE_ROOT/Sparkle.framework/Sparkle"
+          test -x "$SPARKLE_ROOT/bin/sign_update"
+          test -f "$SPARKLE_TOOL"
