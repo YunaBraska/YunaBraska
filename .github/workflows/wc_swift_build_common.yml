@@ -40,7 +40,7 @@ jobs:
       - name: "🧑‍💻 Checkout"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          ref: ${{ inputs.ref || inputs.mode == 'check' && github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.mode == 'check' && (inputs.ref || github.event.pull_request.head.sha) || github.sha }}
           persist-credentials: false
 
       - id: date_info
@@ -50,41 +50,16 @@ jobs:
 
       - uses: $/.github/actions/apple-toolchain
 
-      - name: "🔐 Setup Signing"
-        id: signing
-        if: env.SIGNED == 'true'
-        uses: $/.github/actions/apple-signing
-        env:
-          KEYCHAIN_TIMEOUT: '21600'
-          PARTITIONS: 'apple-tool:,apple:'
-          REQUIRE_NOTARY: 'true'
-          NOTARY_PROFILE: yuna-notary
-          CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
-          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
-          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-
       - name: Check update signing keys
         if: env.SIGNED == 'true'
-        shell: sh
+        uses: $/.github/actions/apple-signing/check-updates
         env:
-          MACOS_UPDATE_PRIVATE_KEY: ${{ secrets.MACOS_UPDATE_PRIVATE_KEY }}
-          MACOS_UPDATE_PUBLIC_KEY: &public-key ${{ env.SIGNED == 'true' && (inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY || vars.MACOS_UPDATE_PUBLIC_KEY) || '' }}
-        run: |
-          set -eu
-          umask 077
-          test -n "${MACOS_UPDATE_PUBLIC_KEY}"
-          test -n "${MACOS_UPDATE_PRIVATE_KEY}"
-          update_key="${RUNNER_TEMP}/swift-update-key.der"
-          trap 'rm -f "$update_key"' EXIT
-          {
-            printf '\060\056\002\001\000\060\005\006\003\053\145\160\004\042\004\040'
-            printf '%s' "${MACOS_UPDATE_PRIVATE_KEY}" | base64 -D
-          } > "${update_key}"
-          test "$(wc -c < "${update_key}" | tr -d ' ')" = 48
-          derived_update_public_key=$(openssl pkey -inform DER -in "${update_key}" -pubout -outform DER | tail -c 32 | base64)
-          test "${derived_update_public_key}" = "${MACOS_UPDATE_PUBLIC_KEY}"
+          MACOS_DISTRIBUTION_READY: ${{ secrets.MACOS_SIGNING_CERTIFICATE != '' && secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD != '' && secrets.MACOS_NOTARY_KEY != '' && secrets.MACOS_NOTARY_KEY_ID != '' && secrets.MACOS_NOTARY_ISSUER_ID != '' }}
+          UPDATE_PRIVATE_KEY: ${{ secrets.MACOS_UPDATE_PRIVATE_KEY }}
+          UPDATE_PUBLIC_KEY: &public-key ${{ env.SIGNED == 'true' && (inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY || vars.MACOS_UPDATE_PUBLIC_KEY) || '' }}
+          BRIDGE_KEY: ${{ secrets.MACOS_UPDATE_BRIDGE_KEY }}
+          BRIDGE_REQUIRED: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY != '' }}
+          BRIDGE_PUBLIC_KEY: ${{ vars.MACOS_UPDATE_PUBLIC_KEY }}
 
       - name: "🧪 Test"
         shell: sh
@@ -102,6 +77,20 @@ jobs:
         shell: sh
         run: git diff --exit-code
 
+      - name: "🔐 Setup Signing"
+        id: signing
+        if: env.SIGNED == 'true'
+        uses: $/.github/actions/apple-signing
+        env:
+          KEYCHAIN_TIMEOUT: '21600'
+          PARTITIONS: 'apple-tool:,apple:'
+          REQUIRE_NOTARY: 'true'
+          NOTARY_PROFILE: yuna-notary
+          CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
       - name: "📦 Package"
         shell: sh
         env:
@@ -114,7 +103,11 @@ jobs:
           MACOS_UPDATE_DOWNLOAD_URL_PREFIX: ${{ inputs.mode == 'preflight' && 'http://127.0.0.1:8765/' || '' }}
           MACOS_UPDATE_BRIDGE_SIGNER: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && format('{0}/sign_update', runner.temp) || '' }}
         run: sh scripts/package.sh "$PACKAGE_VERSION"
-
+      - name: "🧹 Clean Signing"
+        if: always() && steps.signing.outputs.keychain != ''
+        uses: $/.github/actions/apple-signing/cleanup
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}
       - name: Sign the bridge feed for installed clients
         if: inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY
         shell: sh
@@ -178,9 +171,3 @@ jobs:
           compression-level: 0
           retention-days: 1
           path: dist
-
-      - name: "🧹 Clean Signing"
-        if: always() && steps.signing.outputs.keychain != ''
-        uses: $/.github/actions/apple-signing/cleanup
-        with:
-          keychain: ${{ steps.signing.outputs.keychain }}

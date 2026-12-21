@@ -51,13 +51,50 @@ class SparkleTransitionTest(unittest.TestCase):
 
 
 class SigningScopeTest(unittest.TestCase):
+    def test_update_signing_rejects_missing_or_mismatched_keys_without_writing_them(self):
+        import base64
+        action = (ROOT / ".github/actions/apple-signing/check-updates/action.yml").read_text()
+        check = textwrap.dedent(action.split("run: |\n", 1)[1])
+        def pair():
+            key = subprocess.check_output(["openssl", "genpkey", "-algorithm", "ED25519", "-outform", "DER"])
+            public = subprocess.check_output(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"], input=key)
+            return tuple(base64.b64encode(k[-32:]).decode() for k in (key, public))
+        seed, public = pair()
+        old, previous = pair()
+        for secret, key, bridge, prior, ready, valid in (
+            (seed, public, "", "", "true", True),
+            (seed + "\n", public, "", "", "true", True),
+            (seed, public, old, previous, "true", True),
+            (seed, public, "", previous, "true", False),
+            (seed, public, seed, previous, "true", False),
+            (seed, public, seed, public, "true", False),
+            (old, public, "", "", "true", False),
+            ("", public, "", "", "true", False),
+            ("not-base64", public, "", "", "true", False),
+            (seed, "", "", "", "true", False),
+            (seed, public, "", "", "false", False),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=tmp, MACOS_DISTRIBUTION_READY=ready,
+                           UPDATE_PRIVATE_KEY=secret, UPDATE_PUBLIC_KEY=key, BRIDGE_KEY=bridge, BRIDGE_PUBLIC_KEY=prior,
+                           BRIDGE_REQUIRED="true" if prior else "false")
+                result = subprocess.run([sys.executable, "-I", "-c", check], cwd=tmp, env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                for private in (seed, old):
+                    self.assertNotIn(private.encode(), result.stdout + result.stderr)
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_builds_share_job_scoped_signing_and_always_clean_up(self):
         for workflow in ("wc_cpp_macos_build", "wc_swift_build_common", "wc_dotnet_build_native"):
             with self.subTest(workflow=workflow):
                 source = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text()
                 self.assertIn("uses: $/.github/actions/apple-signing", source)
                 self.assertIn("MACOS_SIGNING_KEYCHAIN", source)
-                self.assertIn("uses: $/.github/actions/apple-signing/cleanup", source.split("if: always()")[-1])
+                cleanup = "uses: $/.github/actions/apple-signing/cleanup"
+                self.assertRegex(source, r"if: always\(\) && steps.signing.outputs.keychain != ''\s+" + re.escape(cleanup))
+                if workflow != "wc_dotnet_build_native":
+                    steps = ["🧪 Test", "id: signing", "📦 Package", cleanup, "📦 Upload Build Artifact"]
+                    self.assertEqual(sorted(steps, key=source.index), steps)
                 self.assertNotIn("security create-keychain", source)
                 self.assertNotIn("security default-keychain", source)
                 self.assertNotIn("security list-keychains", source)

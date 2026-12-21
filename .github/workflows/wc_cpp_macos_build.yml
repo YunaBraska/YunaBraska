@@ -87,29 +87,18 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: $/.github/actions/apple-toolchain
-      - name: "🔐 Prepare Signing"
-        id: signing
-        uses: $/.github/actions/apple-signing
-        env:
-          KEYCHAIN_TIMEOUT: '7200'
-          PARTITIONS: 'apple-tool:,apple:'
-          REQUIRE_NOTARY: 'false'
-          NOTARY_PROFILE: native-build
-          CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
-          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
-          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-      - name: Check update signing keys
-        if: inputs.sign_updates
+      - name: Check signing inputs
         shell: sh
         env:
-          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+          SIGNED: ${{ inputs.sign_updates || secrets.MACOS_SIGNING_CERTIFICATE != '' }}
+          MACOS_DISTRIBUTION_READY: ${{ secrets.MACOS_SIGNING_CERTIFICATE != '' && secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD != '' && secrets.MACOS_NOTARY_KEY != '' && secrets.MACOS_NOTARY_KEY_ID != '' && secrets.MACOS_NOTARY_ISSUER_ID != '' }}
+          UPDATES_READY: ${{ !inputs.sign_updates || (inputs.update_public_key != '' && secrets.UPDATE_PRIVATE_KEY != '') }}
         run: |
-          test -n "$UPDATE_PUBLIC_KEY" && test -n "$UPDATE_PRIVATE_KEY" || {
-            echo 'Update signing needs both the public and private key.' >&2
-            exit 1
-          }
+          if [ "$SIGNED" = true ]; then
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "Unexpected signing revision" >&2; exit 1; }
+            test "$MACOS_DISTRIBUTION_READY" = true || { echo "Incomplete Developer ID or notarization credentials" >&2; exit 1; }
+            test "$UPDATES_READY" = true || { echo "Missing update signing keys" >&2; exit 1; }
+          fi
       - name: "🧾 Read Toolchain"
         id: toolchain
         env:
@@ -117,6 +106,9 @@ jobs:
         shell: sh
         run: |
           set -eu
+          if command -v ccache >/dev/null; then
+            echo 'CMAKE_CXX_COMPILER_LAUNCHER=ccache' >> "$GITHUB_ENV"
+          fi
           identity=$( { xcodebuild -version; xcrun clang --version; xcrun --show-sdk-version; } | shasum -a 256 | cut -d ' ' -f 1)
           printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
           python3 - <<'PYHASH'
@@ -138,6 +130,7 @@ jobs:
           path: ${{ inputs.cache_paths }}
           key: native-macos-${{ runner.arch }}-${{ steps.toolchain.outputs.identity }}-${{ steps.toolchain.outputs.inputs }}
       - name: "📥 Restore Compiler Cache"
+        if: env.CMAKE_CXX_COMPILER_LAUNCHER == 'ccache'
         id: compiler-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -157,7 +150,7 @@ jobs:
           path: ${{ inputs.cache_paths }}
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
       - name: "📦 Cache Compiled Objects"
-        if: ${{ !cancelled() && steps.compiler-cache.outcome == 'success' && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        if: steps.compiler-cache.outcome == 'success' && steps.compiler-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: build/compiler-cache
@@ -165,6 +158,19 @@ jobs:
       - name: "🧪 Test"
         shell: bash
         run: ${{ inputs.test_command }}
+      - name: "🔐 Prepare Signing"
+        id: signing
+        uses: $/.github/actions/apple-signing
+        env:
+          KEYCHAIN_TIMEOUT: '7200'
+          PARTITIONS: 'apple-tool:,apple:'
+          REQUIRE_NOTARY: ${{ inputs.sign_updates || secrets.MACOS_SIGNING_CERTIFICATE != '' }}
+          NOTARY_PROFILE: native-build
+          CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
       - name: "📦 Package and Sign"
         shell: bash
         env:
@@ -172,8 +178,13 @@ jobs:
           MACOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
           MACOS_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
           SIGN_UPDATES: ${{ inputs.sign_updates }}
-          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+          UPDATE_PRIVATE_KEY: ${{ inputs.sign_updates && secrets.UPDATE_PRIVATE_KEY || '' }}
         run: ${{ inputs.package_command }}
+      - name: "🧹 Clean Signing"
+        if: always() && steps.signing.outputs.keychain != ''
+        uses: $/.github/actions/apple-signing/cleanup
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}
       - name: "🧼 Check Sources"
         run: git diff --exit-code
       - name: "📦 Upload Build Artifact"
@@ -192,8 +203,3 @@ jobs:
           path: ${{ inputs.report_paths }}
           retention-days: 7
           if-no-files-found: warn
-      - name: "🧹 Clean Signing"
-        if: always() && steps.signing.outputs.keychain != ''
-        uses: $/.github/actions/apple-signing/cleanup
-        with:
-          keychain: ${{ steps.signing.outputs.keychain }}

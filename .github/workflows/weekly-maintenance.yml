@@ -102,7 +102,8 @@ jobs:
                     history=--depth=1
                   fi
                   checkout=$(mktemp -d "${RUNNER_TEMP}/workflow-pins.XXXXXX")
-                  if ! git clone --quiet --single-branch "${history}" --branch "${source_ref}" "https://x-access-token:${GH_TOKEN}@github.com/${repository}.git" "${checkout}"; then
+                  if ! git clone --quiet --single-branch "$history" --branch "$source_ref" \
+                    -c 'credential.https://github.com.helper=!gh auth git-credential' "https://github.com/$repository.git" "$checkout"; then
                     echo "Could not read ${repository}; leaving it unchanged."
                     rm -rf "${checkout}"
                     continue

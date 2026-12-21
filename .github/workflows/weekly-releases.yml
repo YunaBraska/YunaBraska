@@ -129,9 +129,11 @@ jobs:
             else
               checkout=$(mktemp -d "${RUNNER_TEMP}/release.XXXXXX")
               files="${checkout}/files"
-              git clone --quiet --filter=blob:none --depth=1 --branch "${default_branch}" "https://x-access-token:${GH_TOKEN}@github.com/${repository}.git" "${checkout}"
+              git clone --quiet --no-checkout --no-tags --filter=blob:none --depth=1 --branch "$default_branch" \
+                -c 'credential.https://github.com.helper=!gh auth git-credential' "https://github.com/$repository.git" "$checkout"
               git -C "${checkout}" fetch --quiet --depth=1 origin "refs/tags/${latest_tag}:refs/tags/${latest_tag}"
-              if git -C "${checkout}" ls-files --error-unmatch .github/workflows/product-pages.yml >/dev/null 2>&1; then
+              pages=$(git -C "$checkout" ls-tree --name-only HEAD -- .github/workflows/product-pages.yml)
+              if [ -n "$pages" ]; then
                 release_changed=$(cd "${checkout}" && python3 -I "$GITHUB_WORKSPACE/.github/actions/app-version/changes.py" --release "${latest_tag}..HEAD")
               else
                 git -C "${checkout}" diff --no-renames --name-only "${latest_tag}..HEAD" > "${files}"
