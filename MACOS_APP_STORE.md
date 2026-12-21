@@ -72,6 +72,43 @@ gh workflow run test-ios-app-store.yml --ref BRANCH
 gh workflow run test-swift-release.yml --ref BRANCH
 ```
 
+### Check a signature without changing the Mac keychain
+
+A native job may find its signing key and still report `unable to build chain to self-signed root`.
+Apple's [certificate guide](https://developer.apple.com/documentation/technotes/tn3161-inside-code-signing-certificates/) explains why the intermediate certificate matters.
+
+The optional [signing check](.github/actions/apple-signing/preflight/action.yml) signs a temporary copy directly from a PKCS#12 file.
+It checks the copy with Apple's `codesign` and deletes it. No import, timestamp, notarization or upload takes place.
+Run it only with trusted code on a Mac. The signing tool can read the private key.
+
+1. Extract the [official rcodesign 0.29.0 macOS archive](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0) for your Mac. The check verifies the executable's SHA-256 before use.
+2. Build the app. For Store builds, embed its provisioning profile and prepare the final entitlements plist.
+3. Pin the action to the reviewed commit. This example checks a direct Mac download.
+
+```yaml
+- uses: YunaBraska/YunaBraska/.github/actions/apple-signing/preflight@<commit>
+  with:
+    app: build/Example.app
+    rcodesign: ${{ runner.temp }}/tools/rcodesign
+  env:
+    CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+    CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+```
+
+For a Store build, add `entitlements: build/Example.entitlements` under `with` and use the matching Store secrets.
+
+| Build | CERTIFICATE | CERTIFICATE_PASSWORD |
+| --- | --- | --- |
+| Mac App Store | MACOS_APP_STORE_APPLICATION_CERTIFICATE | MACOS_APP_STORE_CERTIFICATE_PASSWORD |
+| iOS | IOS_DISTRIBUTION_CERTIFICATE | IOS_DISTRIBUTION_CERTIFICATE_PASSWORD |
+
+To also build and verify a temporary Mac installer with `pkgutil`, pass `MACOS_APP_STORE_INSTALLER_CERTIFICATE` as `INSTALLER_CERTIFICATE` under `env`.
+Expect `App signature verified.` and, for the installer, `Installer signature verified.`
+The check compares the signed entitlements with your plist. For Store apps it also verifies the embedded profile, expiry, app ID, team and signing certificate.
+Keep the existing release and Store checks. This test does not determine whether Apple will accept a submission.
+
+To test with a disposable certificate, run `RCODESIGN=/absolute/path/to/rcodesign python3 .github/scripts/python/test/ios_app_storeTest.py` on macOS.
+
 ## Secrets
 
 Every participating repository needs these Base64 values. They are Store-specific and do not replace the existing direct-release secrets.

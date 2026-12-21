@@ -41,6 +41,8 @@ The [weekly check](AUTOMATION.md) proposes runner upgrades. Each job sets `DEVEL
 
 The shared policy check also rejects nested `.lproj` directories, UN M.49 region codes, and the known App Store Connect rejection of `cnr` in native iOS localization declarations. Use [Apple's bundle language IDs](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPInternational/LanguageandLocaleIDs/LanguageandLocaleIDs.html) for native resources. App-managed translations do not need to be removed or relabeled when their language is not accepted as a native bundle localization.
 
+On a Mac, you can [test a signed app copy with rcodesign](MACOS_APP_STORE.md#check-a-signature-without-changing-the-mac-keychain) before packaging the IPA.
+
 ## Secrets
 
 Each repository uses its own Base64 values. A provisioning profile is tied to one bundle ID and must never be shared across products.
