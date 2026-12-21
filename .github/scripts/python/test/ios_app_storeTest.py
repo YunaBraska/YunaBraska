@@ -1,7 +1,11 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+import base64
+import os
 import plistlib
+import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -57,7 +61,6 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
 
     @contextmanager
     def mac_store_import(self, installer):
-        import base64
         action = ROOT / ".github/actions/apple-signing"
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -70,7 +73,9 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
 case "$1" in
   create-keychain) > "$4" ;;
   import|set-keychain-settings|unlock-keychain|set-key-partition-list) ;;
-  cms) cat "$4" ;;
+  cms)
+    [ "$5" = -k ] && [ "$6" = "$KEYCHAIN" ] || { echo "Job keychain required" >&2; exit 1; }
+    cat "$4" ;;
   find-identity)
     echo '1) APP "Mac App Distribution: Fixture"'
     if [ "$INSTALLER" = yes ]; then echo '2) PKG "Mac Installer Distribution: Fixture"'; fi ;;
@@ -210,6 +215,79 @@ esac
                 result = subprocess.run(command + [value], text=True, capture_output=True)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Signing checks require macOS")
+class IsolatedSigningTest(unittest.TestCase):
+    script = ROOT / ".github/actions/apple-signing/preflight/check.py"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.app = self.work / "Test App.app"
+        self.binary = self.app / "Contents/MacOS/probe"
+        self.binary.parent.mkdir(parents=True)
+        shutil.copy("/usr/bin/true", self.binary)
+        (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "example.test", "CFBundleExecutable": "probe", "CFBundlePackageType": "APPL",
+            "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0.0",
+        }))
+
+    def run_check(self, signer, certificate, password, **options):
+        env = dict(APP=str(self.app), TMPDIR=str(self.work), RCODESIGN=signer,
+                   CERTIFICATE=certificate, CERTIFICATE_PASSWORD=password, **options)
+        result = subprocess.run([sys.executable, "-I", self.script], env=env, text=True, capture_output=True)
+        self.assertNotIn(password, result.stdout + result.stderr)
+        self.assertNotIn(certificate, result.stdout + result.stderr)
+        self.assertFalse(list(self.work.glob("apple-signing-check.*")))
+        self.assertEqual(self.binary.read_bytes(), Path("/usr/bin/true").read_bytes())
+        self.assertFalse((self.app / "Contents/_CodeSignature").exists())
+        return result
+
+    def test_refuses_an_unverified_signer(self):
+        result = self.run_check("/usr/bin/true", "test-certificate", "test-password", RUNNER_TEMP=str(self.work))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unexpected rcodesign binary", result.stderr)
+
+    def test_mac_store_identity_cannot_fall_back_to_direct_signing(self):
+        permissions = self.work / "Store.entitlements"
+        permissions.write_bytes(plistlib.dumps({"com.apple.application-identifier": "EXAMPLE123.example.test"}))
+        result = self.run_check("/usr/bin/true", "test-certificate", "test-password",
+                                RUNNER_TEMP=str(self.work), ENTITLEMENTS=str(permissions))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("require an embedded profile", result.stderr)
+
+    def test_bundle_must_match_the_whole_app_id_after_the_prefix(self):
+        permissions = self.work / "Store.entitlements"
+        permissions.write_bytes(plistlib.dumps({"com.apple.application-identifier": "EXAMPLE123.other.example.test"}))
+        (self.app / "Contents/embedded.provisionprofile").touch()
+        result = self.run_check("/usr/bin/true", "test-certificate", "test-password",
+                                RUNNER_TEMP=str(self.work), ENTITLEMENTS=str(permissions))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("bundle identifier", result.stderr)
+
+    @unittest.skipUnless(os.environ.get("RCODESIGN"), "Set RCODESIGN to the official binary to test signing")
+    def test_signs_only_the_copy_and_cleans_up_on_success_and_bad_password(self):
+        password = secrets.token_hex(16)
+        (self.work / "cert.conf").write_text(
+            "[req]\ndistinguished_name=dn\n[dn]\n[code]\nbasicConstraints=critical,CA:FALSE\n"
+            "keyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n")
+        subprocess.run(["/usr/bin/openssl", "req", "-config", "cert.conf", "-extensions", "code",
+                        "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+                        "-subj", "/CN=Test", "-keyout", "key", "-out", "cert"], cwd=self.work,
+                       stderr=subprocess.PIPE, check=True)
+        archive = subprocess.check_output(["/usr/bin/openssl", "pkcs12", "-export", "-inkey", "key",
+                                           "-in", "cert", "-passout", "env:TEST_PASSWORD"],
+                                          cwd=self.work, env={"TEST_PASSWORD": password})
+        certificate = base64.b64encode(archive).decode()
+        signer = os.environ["RCODESIGN"]
+        result = self.run_check(signer, certificate, password)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("App signature verified", result.stdout)
+        rejected = self.run_check(signer, certificate, "wrong-password")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("rcodesign failed", rejected.stderr)
 
 
 if __name__ == "__main__":

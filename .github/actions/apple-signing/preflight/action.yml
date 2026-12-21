@@ -1,0 +1,21 @@
+name: Test Apple signing without importing keys
+description: Sign a disposable copy of a prepared app and check it with Apple's tools.
+inputs:
+  app:
+    description: Built .app with the provisioning profile already embedded for Store builds.
+    required: true
+  rcodesign:
+    description: Path to the official rcodesign 0.29.0 binary for macOS.
+    required: true
+  entitlements:
+    description: Final app entitlements plist. Required for Store builds.
+    required: false
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        APP: ${{ inputs.app }}
+        RCODESIGN: ${{ inputs.rcodesign }}
+        ENTITLEMENTS: ${{ inputs.entitlements }}
+      run: python3 -I "$GITHUB_ACTION_PATH/check.py"

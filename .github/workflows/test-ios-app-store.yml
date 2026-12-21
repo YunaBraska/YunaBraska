@@ -101,14 +101,25 @@ jobs:
           version: ${{ needs.date.outputs.version || 'invalid' }}
       - name: Verify the build number used for Store packages
         run: test "${{ needs.date.outputs.build_number }}" = "$GITHUB_RUN_ID"
+      - name: Fetch the verified rcodesign test tool
+        uses: ./.github/actions/cache-download
+        id: signer
+        with:
+          url: https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}-apple-darwin.tar.gz
+          sha256: ${{ runner.arch == 'ARM64' && 'd1a532150adaf90048260d76359261aa716abafc45c53c5dc18845029184334a' || '14ef11bedd51a8d95eafd767939ae96d5900e5a61511bef75bb21db6e7c74140' }}
       - name: Verify Store packaging contract
+        env:
+          ARCHIVE: ${{ steps.signer.outputs.path }}
         run: |
           test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
           xcodebuild -version
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           printf 'iPhoneOS SDK: %s\n' "$sdk"
           test "${sdk%%.*}" -ge 27
-          python3 .github/scripts/python/test/ios_app_storeTest.py -v
+          signer=$(mktemp "$RUNNER_TEMP/rcodesign.XXXXXX")
+          trap 'rm -f "$signer"' EXIT
+          tar -xOf "$ARCHIVE" '*/rcodesign' > "$signer"
+          RCODESIGN="$signer" python3 .github/scripts/python/test/ios_app_storeTest.py -v
           python3 .github/scripts/python/test/apple_store_policyTest.py -v
       - name: Prepare a clean Store policy fixture
         run: |
