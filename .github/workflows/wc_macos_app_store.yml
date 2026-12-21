@@ -45,8 +45,6 @@ jobs:
     name: "🛍️ package"
     runs-on: xcode-27
     timeout-minutes: 210
-    permissions:
-      contents: read
     outputs:
       build_number: ${{ steps.version.outputs.build_number }}
       version: ${{ steps.version.outputs.version }}
@@ -107,6 +105,12 @@ jobs:
           keychain: ${{ steps.signing.outputs.keychain }}
           identity: ${{ steps.signing.outputs.installer_identity }}
 
+      - name: "🧹 Clean Store Signing"
+        if: always() && steps.signing.outputs.keychain != ''
+        uses: $/.github/actions/apple-signing/cleanup
+        with:
+          keychain: ${{ steps.signing.outputs.keychain }}
+
       - name: "📦 Upload Store Package"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -115,9 +119,3 @@ jobs:
           compression-level: 0
           retention-days: 1
           path: dist/app-store/${{ inputs.app_name }}.pkg
-
-      - name: "🧹 Clean Store Signing"
-        if: always() && steps.signing.outputs.keychain != ''
-        uses: $/.github/actions/apple-signing/cleanup
-        with:
-          keychain: ${{ steps.signing.outputs.keychain }}
