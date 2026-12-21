@@ -22,7 +22,7 @@ flowchart LR
 | Work | Runs in | Writer | Reason |
 | --- | --- | --- | --- |
 | Update Node dependencies | Source repository | Its scoped `GITHUB_TOKEN` | It rebuilds and tests that repository's `dist`, opens or recovers `bot/maintenance-node`, then dispatches its exact branch to `build-pr.yml`. |
-| Update shared workflow references | `YunaBraska/YunaBraska` | `BOT_TOKEN` | It opens one `bot/maintenance-workflow-pins-*` PR per repository, dispatches its normal PR build, and leaves the central weekly merge gate unchanged. |
+| Update shared workflow references | `YunaBraska/YunaBraska` | `BOT_TOKEN` | One `bot/maintenance-workflow-pins-*` PR per repository triggers the normal PR build. |
 | Sync an upstream Maven property or generated source | Source repository | Its scoped `GITHUB_TOKEN` | The shared upstream workflow reads a stable upstream release when a Maven property is configured, then always runs `mvn test` before it opens or safely recovers `bot/maintenance-upstream`. |
 | Merge green Dependabot and maintenance PRs | `YunaBraska/YunaBraska` | `BOT_TOKEN` | One authority across the organisation. |
 | Dispatch releases | `YunaBraska/YunaBraska` | `BOT_TOKEN` | Discovery and scheduling are central. |
@@ -46,18 +46,15 @@ keep their own triggers. Archived repositories are excluded.
 
 ## Shared workflow references
 
-Shared workflow references are immutable full commit IDs. Weekly maintenance updates
-them through the same tested maintenance-PR path instead of using a mutable branch
-reference. A repository without `build-pr.yml` is deliberately left untouched until
-it has the standard PR build. This keeps every workflow update reviewable and
-prevents a central change from bypassing the repository's own checks. An open
-workflow-reference PR first incorporates the app's current default branch. If
-only the old pins conflict, the app's current workflow is kept and repinned.
-A conflict involving product changes stays open for manual resolution. Before
-pushing, maintenance checks the actual app inputs and explicit secret names
-against the candidate reusable workflows. An incompatible update stays local. Updates
-use a normal push. The merge gate uses the latest PR-build result for that
-exact head and respects the app's branch rules without an administrator override.
+Weekly maintenance pins full commit IDs. It skips repositories without `build-pr.yml`.
+For new and existing app PRs, it checks the default branch's protection before pushing
+or merging. Only the GitHub Actions `CI` check should be required. A manual run
+reports `Verification` and cannot substitute for a PR build.
+
+Existing pin PRs incorporate the latest default branch first. Only pin conflicts
+are resolved automatically. Incompatible inputs or secret names block the push.
+The normal PR trigger runs once. Only the checked head can merge, without overrides.
+Use `workflow_refs_only` to skip merges.
 
 For shared Apple jobs, weekly maintenance compares [Apple releases](https://developer.apple.com/news/releases/rss/)
 with [GitHub runner images](https://github.com/actions/runner-images). A new `xcode-N` label
@@ -71,27 +68,16 @@ snapshot. Only the standard `release.yml` passes `stable_release: true`. The
 synchronization removes the obsolete `semver_strategy: snapshot` caller setting,
 so an old workflow cannot preserve a conflicting version rule.
 
-The organization-level pin synchronizer pushes with `BOT_TOKEN`, so GitHub's
-normal pull-request event starts `build-pr.yml`; it never starts a duplicate
-manual run. A manual dispatch is reserved for an existing pull request with no
-build, or a maintenance writer that uses `GITHUB_TOKEN`. It targets the
-maintenance branch itself, uses `github.sha` outside a pull-request event, and
-has no custom inputs.
-
-Manual maintenance can set `workflow_refs_only` to update those references
-without merging unrelated maintenance pull requests. Scheduled maintenance always
-runs both phases.
+The weekly release must find exactly one marked workflow. If a listed workflow
+cannot be read, that repository is skipped rather than guessing which one to run.
 
 App changes merged to main produce snapshot builds. Java snapshots publish only the reusable `*-SNAPSHOT` coordinate to Maven Central's snapshot endpoint and GitHub Packages. Native snapshots remain one-day Actions artifacts. After a successful snapshot, configured Apple apps send a separate signed build to internal TestFlight. This does not submit the app for public review. Tags, GitHub releases, Homebrew updates and Sparkle feeds are reserved for stable releases.
 
 ## Product pages
 
-Each product's `product-pages.yml` defines its product-page inputs. Every
-automatic code, test, package, PR-build, and snapshot caller ignores exactly
-that same path set. The Pages workflow alone validates those changes and deploys
-them after a merge. A pull request that changes source and product-page inputs
-runs both workflows. This keeps page editing fast without reducing code or
-package validation.
+Ready app PRs always report `CI`. A site-only change builds the Pages preview without
+compiling the app. A mixed change requires both checks. After merge, site-only
+changes deploy Pages without a snapshot or TestFlight upload.
 
 The [product catalog](.github/product-pages/_data/product_catalog.yml) supplies
 each site's platform labels and **More apps** menu. Describe what a person can

@@ -128,6 +128,7 @@ esac
                 self.assertIn("MACOS_SIGNING_KEYCHAIN: ${{ steps.signing.outputs.keychain }}", source)
                 self.assertNotIn("${HOME}/Library", source)
                 self.assertIn("uses: $/.github/actions/apple-signing/cleanup", source.split("if: always()")[-1])
+                self.assertLess(source.index("apple-signing/cleanup"), source.index("actions/upload-artifact@"))
                 if platform == "macos":
                     self.assertLess(source.index("uses: $/.github/actions/check-apple-store"),
                                     source.index("uses: $/.github/actions/apple-signing/installer"))
