@@ -1,7 +1,22 @@
 """Check built public pages and report local Store gaps, not Apple's live record."""
+from html.parser import HTMLParser
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+
+class OAuthLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "link":
+            link = dict(attrs)
+            # Home Assistant compares the whole rel attribute, not a list of tokens.
+            self.links.add((link.get("rel"), link.get("href")))
+
 
 missing = False
 for page in ("index", "documentation", "install", "privacy"):
@@ -9,6 +24,20 @@ for page in ("index", "documentation", "install", "privacy"):
     if not path.is_file() or not path.stat().st_size:
         missing = True
         print(f"::error::Missing product page: {path}")
+
+# The native client reads only the first 10,000 bytes of its public sign-in page.
+config = Path(sys.argv[1] if len(sys.argv) > 1 else "docs/Page", "_data/oauth.yml")
+if config.is_file() and not missing:
+    parser = OAuthLinks()
+    with Path("_site/index.html").open("rb") as page:
+        parser.feed(page.read(10_000).decode("utf-8", errors="replace"))
+    settings = config.read_text(encoding="utf-8")
+    for key, rel in (("oauth_client_id", "canonical"), ("oauth_redirect_uri", "redirect_uri")):
+        values = re.findall(rf"^[ \t]*{key}[ \t]*:[ \t]*(.*)$", settings, re.M)
+        value = values[0].strip() if len(values) == 1 else ""
+        if not value or (rel, value) not in parser.links:
+            missing = True
+            print(f"::error file={config}::Expected one {key} and a matching {rel} link in the first 10000 bytes of index.html")
 
 listing = Path("docs/app-store/metadata.md")
 if listing.is_file():

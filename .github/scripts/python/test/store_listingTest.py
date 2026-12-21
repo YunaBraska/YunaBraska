@@ -21,7 +21,28 @@ class ListingTest(unittest.TestCase):
             (self.site / f"{page}.html").write_text("<h1>Product</h1>")
 
     def check(self):
-        return subprocess.run([sys.executable, CHECK], cwd=self.root, capture_output=True, text=True)
+        return subprocess.run([sys.executable, CHECK, "docs/site"], cwd=self.root, capture_output=True, text=True)
+
+    def test_oauth_links_must_survive_rendering_in_the_first_10000_bytes(self):
+        config = self.root / "docs/site/_data/oauth.yml"
+        config.parent.mkdir(parents=True)
+        config.write_text("oauth_client_id: https://example.org/\noauth_redirect_uri: demo://auth\n")
+        canonical = '<link rel="canonical" href="https://example.org/">'
+        callback = '<link href="demo://auth" rel="redirect_uri">'
+        page = self.site / "index.html"
+        page.write_text(canonical + callback)
+        self.assertEqual(self.check().returncode, 0)
+        for html in (canonical, callback, canonical + "<!--" + callback + "-->",
+                     canonical + callback.replace("redirect_uri", "alternate REDIRECT_URI"),
+                     canonical + callback.replace("demo:", "wrong:"), "é" * 5000 + canonical + callback):
+            with self.subTest(html=html[:80]):
+                page.write_text(html, encoding="utf-8")
+                result = self.check()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("oauth.yml", result.stdout)
+        page.write_text(canonical + callback)
+        config.write_text(config.read_text() + "oauth_redirect_uri: demo://auth\n")
+        self.assertNotEqual(self.check().returncode, 0)
 
     def test_not_a_store_app_still_requires_public_privacy_page(self):
         self.assertEqual(self.check().returncode, 0)
