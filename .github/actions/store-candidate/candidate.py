@@ -50,7 +50,7 @@ def snapshots(env):
 
 def candidate(env, platform, app, numbers):
     if not numbers:
-        return ""
+        return "", []
 
     builds = apple(env, "builds", {
         "filter[app]": app, "filter[version]": ",".join(sorted(numbers)),
@@ -71,17 +71,22 @@ def candidate(env, platform, app, numbers):
                 matches.append(info["version"])
             else:
                 pending.append(f"{label} needs an export compliance answer in App Store Connect.")
-    if not matches and pending:
-        raise SystemExit("\n".join(pending))
-    return max(matches, key=int, default="")
+    if matches:
+        return max(matches, key=int), []
+    return "", pending
 
 
 if __name__ == "__main__":
     try:
         numbers = snapshots(os.environ)
         app = app_id(os.environ) if numbers else None
-        macos = candidate(os.environ, "MAC_OS", app, numbers)
-        ios = candidate(os.environ, "IOS", app, numbers) if os.environ["IOS"] == "true" else None
+        macos, blockers = candidate(os.environ, "MAC_OS", app, numbers)
+        ios = None
+        if os.environ["IOS"] == "true":
+            ios, mobile_blockers = candidate(os.environ, "IOS", app, numbers)
+            blockers.extend(mobile_blockers)
+        if blockers:
+            raise SystemExit("\n".join(blockers))
         print("macos=" + macos)
         if ios is not None:
             print("ios=" + ios)
