@@ -123,6 +123,11 @@ def apply(repo, catalog):
                 data = re.sub(r"(?<!\d)" + re.escape(before) + r"(?!\d)", after, data)
             files[path] = data
 
+    if repo == "YunaBraska/YunaBraska" and "sparkle" in catalog:
+        setup = ".github/actions/apple-signing/sparkle/action.yml"
+        (old, checksum), = re.findall(r"(?m)^ +version=([\d.]+)\n +sha256=([0-9a-f]+)$", read(setup))
+        upgrade("sparkle", old, [setup], binary_sha256=checksum)
+
     if repo == "YunaBraska/YunaBraska" and "xcode" in catalog:
         major = catalog["xcode"]["version"]
         if not re.fullmatch(r"[1-9][0-9]*", major):

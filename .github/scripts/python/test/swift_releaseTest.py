@@ -14,6 +14,27 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class SparkleTransitionTest(unittest.TestCase):
+    def test_signed_feed_rejects_an_archive_for_another_architecture_before_signing(self):
+        import base64
+        import plistlib
+        import zipfile
+        script = ROOT / ".github/actions/apple-signing/sparkle/sparkle.py"
+        public = base64.b64encode(bytes(32)).decode()
+        env = dict(PATH=os.environ["PATH"], SPARKLE_ROOT="/unused", GITHUB_REPOSITORY="example/Mac",
+                   UPDATE_PRIVATE_KEY=base64.b64encode(bytes(range(32))).decode(), UPDATE_PUBLIC_KEY=public)
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "app.zip"
+            with zipfile.ZipFile(archive, "w") as package:
+                package.writestr("App.app/Contents/Info.plist", plistlib.dumps(dict(
+                    SUFeedURL="https://github.com/example/Mac/releases/latest/download/appcast-macos-arm64.xml",
+                    SUPublicEDKey=public, SURequireSignedFeed=True, SUVerifyUpdateBeforeExtraction=True)))
+            result = subprocess.run([sys.executable, "-I", script, "feed", archive, "--arch", "x64"],
+                                    text=True, env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Archive does not match", result.stderr)
+            self.assertNotIn(env["UPDATE_PRIVATE_KEY"], result.stdout + result.stderr)
+            self.assertEqual(list(Path(tmp).iterdir()), [archive])
+
     def test_bridge_requires_the_new_feed_and_the_same_signed_disk_image(self):
         check = runpy.run_path(str(ROOT / ".github/scripts/macos/sparkle-upgrade.py"))["check_bridge"]
         url = "https://github.com/example/app/releases/latest/download/"
