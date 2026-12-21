@@ -59,6 +59,40 @@ class WorkflowBaseTest(unittest.TestCase):
                                        input=json.dumps([effective, branch]), text=True, capture_output=True)
                 self.assertEqual(check.returncode == 0, valid, check.stderr)
 
+    def test_unprotected_app_never_reaches_push_or_merge_even_with_an_open_pin_pr(self):
+        self.git("switch", "-q", "main")
+        self.path.with_name("build-pr.yml").write_text("uses: YunaBraska/YunaBraska/.github/actions/app-check@" + "a"*40)
+        self.git("add", ".")
+        self.git("commit", "-qm", "require CI on main only")
+        step = maintenance_step("merge_ready_prs()")
+        external = r"""
+gh() {
+  case "$*" in
+    'api repos/org/central/commits/main '*) echo "$GITHUB_SHA" ;;
+    'api --silent repos/org/app/actions/workflows/build-pr.yml') ;;
+    'repo list '*) printf 'org/app\tmain\n' ;;
+    'pr list '*isDraft*) echo 'unexpected merge phase' >&2; exit 99 ;;
+    'pr list '*) printf '%b' "$OPEN" ;;
+    'api repos/org/app/rules/branches/main') echo '[]' ;;
+    'api repos/org/app/branches/main') echo '{"protection":{"required_status_checks":{"checks":[]}}}' ;;
+    *) echo "unexpected $*" >&2; exit 99 ;;
+  esac
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            for opened in ["", "8\tmaintenance\n"]:
+                env = dict(PATH=os.environ["PATH"], GH_TOKEN="test", GITHUB_REPOSITORY="org/central",
+                           GITHUB_REPOSITORY_OWNER="org", GITHUB_SHA="b"*40, GITHUB_REF_NAME="main",
+                           RUNNER_TEMP=tmp, GITHUB_RUN_ID="1", OPEN=opened, GIT_ALLOW_PROTOCOL="file",
+                           GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{self.repo.as_uri()}.insteadOf",
+                           GIT_CONFIG_VALUE_0="https://github.com/org/app.git", GITHUB_WORKSPACE=str(SCRIPT.parents[2]),
+                           dry_run="false", workflow_refs_only="false", APP_VERSIONS="")
+                result = subprocess.run(["sh", "-ec", external + step[step.index("repositories_file="):]],
+                                        cwd=SCRIPT.parents[2], env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("org/app has inconsistent branch protection", result.stdout)
+                self.assertNotIn("unexpected", result.stderr)
+
     def test_xcode_dry_run_upgrades_only_shared_apple_jobs_without_publishing(self):
         workflows = self.path.parent
         shutil.copytree(SCRIPT.parents[1] / "workflows", workflows, dirs_exist_ok=True)
@@ -213,8 +247,9 @@ class WeeklyMergeTest(unittest.TestCase):
 set -eu
 case "$1 $2" in
   'pr list') printf '9\\tbot/maintenance-test\\t123abc\\n' ;;
-  'api --silent') ;;
-  'run list') printf '%s\\n' "$BUILD" ;;
+  'run list')
+    if [ "$GATE" = app ] && [ "$3 $4" != '--event pull_request' ]; then exit 99; fi
+    printf '%s\\n' "$BUILD" ;;
   'pr view') printf '%s\\n' "$READY" ;;
   'pr merge'|'workflow run') printf '%s\\n' "$*" >> calls ;;
   *) exit 99 ;;
@@ -225,16 +260,18 @@ esac
             gh.write_text(fake_gh)
             gh.chmod(0o755)
             calls = Path(tmp) / "calls"
-            for build, ready, dry, expected in [
-                ("success", "true", "false", "pr merge 9 --repo org/app --squash --match-head-commit 123abc --delete-branch"),
-                ("missing", "false", "false", "workflow run build-pr.yml --repo org/app --ref bot/maintenance-test"),
-                ("success", "false", "false", ""), ("failure", "true", "false", ""),
-                ("in_progress", "false", "false", ""), ("success", "true", "true", ""),
+            approved = "pr merge 9 --repo org/app --squash --match-head-commit 123abc --delete-branch"
+            for gate, build, ready, dry, expected in [
+                ("standard", "success", "true", "false", approved),
+                ("standard", "missing", "false", "false", "workflow run build-pr.yml --repo org/app --ref bot/maintenance-test"),
+                ("app", "success", "true", "false", approved), ("app", "missing", "false", "false", ""),
+                ("app", "success", "false", "false", ""), ("app", "failure", "true", "false", ""),
+                ("app", "in_progress", "false", "false", ""), ("app", "success", "true", "true", ""),
             ]:
-                with self.subTest(build=build, ready=ready, dry=dry):
+                with self.subTest(gate=gate, build=build, ready=ready, dry=dry):
                     calls.write_text("")
-                    subprocess.run(["sh", "-ec", merge + "\nmerge_ready_prs org/app main"], cwd=tmp,
+                    subprocess.run(["sh", "-ec", merge + '\nmerge_ready_prs org/app main "$GATE"'], cwd=tmp,
                                    env={**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"],
-                                        "BUILD": build, "READY": ready, "dry_run": dry, "failures": "0"},
+                                        "GATE": gate, "BUILD": build, "READY": ready, "dry_run": dry, "failures": "0"},
                                    capture_output=True, check=True)
                     self.assertEqual(calls.read_text().strip(), expected)

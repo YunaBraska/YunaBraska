@@ -50,6 +50,7 @@ jobs:
           dry_run="${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}"
           workflow_refs_only="${{ github.event_name == 'workflow_dispatch' && inputs.workflow_refs_only || false }}"
           repositories_file="${RUNNER_TEMP}/repositories.tsv"
+          merge_targets=$(mktemp "${RUNNER_TEMP}/merge-targets.XXXXXX")
           validated_pins=$(mktemp "${RUNNER_TEMP}/validated-pins.XXXXXX")
           failures=0
 
@@ -83,10 +84,21 @@ jobs:
 
           sync_shared_workflow_refs() {
             shared_revision=$1
+            scratch=$(mktemp -d "${RUNNER_TEMP}/workflow-pins.XXXXXX")
+            trap 'rm -rf "$scratch"' EXIT
+            checkout="$scratch/repo"
             tab=$(printf '\t')
 
             while IFS="${tab}" read -r repository default_branch; do
-                  [ "${repository}" != "${GITHUB_REPOSITORY}" ] || continue
+                  # Neither phase can operate without a registered PR workflow.
+                  if ! gh api --silent "repos/$repository/actions/workflows/build-pr.yml" >/dev/null 2>&1; then
+                    echo "Skipping $repository: build-pr.yml is unavailable."
+                    continue
+                  fi
+                  if [ "$repository" = "$GITHUB_REPOSITORY" ]; then
+                    printf '%s\t%s\tstandard\n' "$repository" "$default_branch" >> "$merge_targets"
+                    continue
+                  fi
 
                   open_pr=''
                   open_ref=$(gh pr list --repo "${repository}" --base "${default_branch}" --state open --limit 100 --json number,headRefName,isCrossRepository \
@@ -101,46 +113,48 @@ jobs:
                     source_ref="${default_branch}"
                     history=--depth=1
                   fi
-                  checkout=$(mktemp -d "${RUNNER_TEMP}/workflow-pins.XXXXXX")
+                  rm -rf "$checkout"
                   if ! git clone --quiet --single-branch "$history" --branch "$source_ref" \
                     -c 'credential.https://github.com.helper=!gh auth git-credential' "https://github.com/$repository.git" "$checkout"; then
-                    echo "Could not read ${repository}; leaving it unchanged."
-                    rm -rf "${checkout}"
+                    echo "::error::Could not read $repository. No changes were made to it."
+                    failures=$((failures + 1))
                     continue
                   fi
                   if [ ! -d "${checkout}/.github/workflows" ] || [ -L "${checkout}/.github" ] || [ -L "${checkout}/.github/workflows" ]; then
-                    rm -rf "${checkout}"
                     continue
                   fi
 
-                  if [ -z "$open_pr" ] && grep -q 'YunaBraska/YunaBraska/.github/actions/app-check@' "${checkout}/.github/workflows/build-pr.yml" 2>/dev/null; then
+                  # Use the trusted default branch even when an older pin PR is open.
+                  base=HEAD
+                  if [ -n "$open_pr" ]; then
+                    git -C "$checkout" fetch --quiet origin "refs/heads/$default_branch"
+                    base=FETCH_HEAD
+                  fi
+                  gate=standard
+                  if git -C "$checkout" grep -qF 'YunaBraska/YunaBraska/.github/actions/app-check@' "$base" -- .github/workflows/build-pr.yml; then
+                    gate=app
                     if ! rules=$(gh api "repos/$repository/rules/branches/$default_branch") ||
                        ! protection=$(gh api "repos/$repository/branches/$default_branch") ||
                        ! printf '[%s,%s]' "$rules" "$protection" | python3 -I .github/scripts/check-app-protection.py; then
                       echo "::error::$repository has inconsistent branch protection."
                       failures=$((failures + 1))
+                      continue
                     fi
+                  else
+                    [ "$?" -eq 1 ] || exit 1
                   fi
+                  printf '%s\t%s\t%s\n' "$repository" "$default_branch" "$gate" >> "$merge_targets"
                   git -C "${checkout}" config user.name 'Kira Bot'
                   git -C "${checkout}" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
                   previous_head=$(git -C "${checkout}" rev-parse HEAD)
-                  if [ -n "${open_pr}" ]; then
-                    git -C "${checkout}" fetch --quiet origin "refs/heads/${default_branch}"
-                    if ! (cd "${checkout}" && python3 "${GITHUB_WORKSPACE}/.github/scripts/reconcile-workflow-base.py" FETCH_HEAD); then
-                      echo "::warning::${repository}#${open_pr} needs manual reconciliation. Nothing was pushed."
-                      rm -rf "${checkout}"
-                      continue
-                    fi
+                  if [ -n "$open_pr" ] && ! (cd "$checkout" && python3 -I "$GITHUB_WORKSPACE/.github/scripts/reconcile-workflow-base.py" FETCH_HEAD); then
+                    echo "::warning::$repository#$open_pr needs manual reconciliation. Nothing was pushed."
+                    continue
                   fi
                   changed=false
-                  workflow_files=$(mktemp)
-                  find "${checkout}/.github/workflows" -type f -print > "${workflow_files}"
-                  while IFS= read -r workflow_file; do
-                    case "${workflow_file}" in
-                      *.yml|*.yaml) ;;
-                      *) continue ;;
-                    esac
-                    updated_file=$(mktemp "${RUNNER_TEMP}/workflow-update.XXXXXX")
+                  updated_file="$scratch/updated.yml"
+                  for workflow_file in "$checkout"/.github/workflows/*.yml "$checkout"/.github/workflows/*.yaml; do
+                    [ -f "$workflow_file" ] && [ ! -L "$workflow_file" ] || continue
                     python3 -I "${GITHUB_WORKSPACE}/.github/scripts/reconcile-workflow-base.py" --pin "${shared_revision}" < "${workflow_file}" > "${updated_file}"
                     if [ "${workflow_file##*/}" = build-pr.yml ]; then
                       upgrade_pr_check "${updated_file}" "${shared_revision}"
@@ -253,91 +267,58 @@ jobs:
                       ' "${updated_file}" > "${updated_file}.release-packages"
                       mv "${updated_file}.release-packages" "${updated_file}"
                     fi
-                    if ! cmp -s "${workflow_file}" "${updated_file}"; then
-                      mv "${updated_file}" "${workflow_file}"
+                    if ! cmp -s "$workflow_file" "$updated_file"; then
+                      mv "$updated_file" "$workflow_file"
                       changed=true
-                    else
-                      rm -f "${updated_file}"
                     fi
-                  done < "${workflow_files}"
-                  rm -f "${workflow_files}"
+                  done
 
                   # Only the trusted central script runs. Stage its explicit file list, never the whole checkout.
                   if [ -n "${APP_VERSIONS}" ] && [ "${workflow_refs_only}" != true ]; then
                     if ! updates=$(cd "${checkout}" && printf '%s' "${APP_VERSIONS}" | python3 -I "${GITHUB_WORKSPACE}/.github/scripts/app-dependencies.py" apply "${repository}"); then
                       echo "::error::Dependency refresh failed for ${repository}. Nothing was pushed."
                       failures=$((failures + 1))
-                      rm -rf "${checkout}"
                       continue
                     fi
                     if [ -n "${updates}" ]; then
                       printf '%s\n' "${updates}" | git -C "${checkout}" add --pathspec-from-file=-
-                      printf '%s dependency changes:\n%s\n' "${repository}" "${updates}"
                       changed=true
+                      printf '%s dependency changes:\n%s\n' "${repository}" "${updates}"
                     fi
                   fi
 
-                  if [ "${changed}" = false ] && [ -z "${open_pr}" ]; then
-                    rm -rf "${checkout}"
-                    continue
-                  fi
-                  if ! gh api --silent "repos/${repository}/actions/workflows/build-pr.yml" >/dev/null 2>&1; then
-                    echo "${repository} has shared workflow references but no standard build-pr.yml; leaving it unchanged."
-                    rm -rf "${checkout}"
-                    continue
-                  fi
+                  [ "$changed" = true ] || [ -n "$open_pr" ] || continue
                   if ! ruby "${GITHUB_WORKSPACE}/.github/scripts/check-workflow-calls.rb" \
                     "${checkout}/.github/workflows" "${GITHUB_WORKSPACE}/.github/workflows" "${shared_revision}"; then
                     echo "::warning::${repository} did not pass the reusable workflow input check. No changes were pushed."
-                    rm -rf "${checkout}"
                     continue
                   fi
                   if [ "${changed}" = false ] && [ "${previous_head}" = "$(git -C "${checkout}" rev-parse HEAD)" ]; then
                     printf '%s %s\n' "${repository}" "${previous_head}" >> "${validated_pins}"
-                    rm -rf "${checkout}"
                     continue
                   fi
                   if [ "${dry_run}" = true ]; then
                     echo "Would update shared workflow references in ${repository}."
-                    rm -rf "${checkout}"
                     continue
                   fi
 
-                  if [ -z "${open_pr}" ]; then
-                    git -C "${checkout}" switch -c "${branch}"
+                  [ -n "$open_pr" ] || git -C "$checkout" switch -c "$branch"
+                  if [ "$changed" = true ]; then
+                    git -C "$checkout" add .github/workflows
+                    git -C "$checkout" commit -m 'ci: refresh shared workflows and managed dependencies'
                   fi
-                  if [ "${changed}" = true ]; then
-                    git -C "${checkout}" add .github/workflows
-                    git -C "${checkout}" commit -m 'ci: refresh shared workflows and managed dependencies'
+                  if ! git -C "$checkout" push origin HEAD:"$branch"; then
+                    echo "Could not push the workflow reference branch for $repository."
+                    continue
                   fi
-                  if git -C "${checkout}" push origin HEAD:"${branch}"; then
-                    if [ -z "${open_pr}" ]; then
-                      if ! gh pr create --repo "${repository}" --base "${default_branch}" --head "${branch}" --title 'ci: refresh shared workflows and managed dependencies' --body 'Updates shared workflow references and applicable dependency pins. The normal PR build verifies the combined changes.' >/dev/null; then
-                        echo "Could not create the workflow reference PR for ${repository}."
-                        rm -rf "${checkout}"
-                        continue
-                      fi
-                    fi
-                    commit_sha=$(git -C "${checkout}" rev-parse HEAD)
-                    printf '%s %s\n' "${repository}" "${commit_sha}" >> "${validated_pins}"
-                    sleep 10
-                    build_state=$(gh run list --repo "${repository}" --workflow build-pr.yml --commit "${commit_sha}" --limit 20 --json status,conclusion --jq 'if length == 0 then "missing" elif all(.[]; .status == "completed" and .conclusion == "action_required") then "approval_required" else "started" end')
-                    case "${build_state}" in
-                      started)
-                        echo "Updated ${repository}; its pull request trigger started the normal PR build."
-                        ;;
-                      missing|approval_required)
-                        if gh workflow run build-pr.yml --repo "${repository}" --ref "${branch}" >/dev/null 2>&1; then
-                          echo "Updated ${repository}; started its normal PR build after ${build_state}."
-                        else
-                          echo "Updated ${repository}; could not start its normal PR build."
-                        fi
-                        ;;
-                    esac
-                  else
-                    echo "Could not push the workflow reference branch for ${repository}."
+                  if [ -z "$open_pr" ] && ! gh pr create --repo "$repository" --base "$default_branch" --head "$branch" \
+                    --title 'ci: refresh shared workflows and managed dependencies' \
+                    --body 'Updates shared workflow references and applicable dependency pins. The normal PR build verifies the combined changes.' >/dev/null; then
+                    echo "Could not create the workflow reference PR for $repository."
+                    continue
                   fi
-                  rm -rf "${checkout}"
+                  commit_sha=$(git -C "$checkout" rev-parse HEAD)
+                  printf '%s %s\n' "$repository" "$commit_sha" >> "$validated_pins"
                 done < "${repositories_file}"
           }
 
@@ -348,34 +329,27 @@ jobs:
           merge_ready_prs() {
             repository=$1
             base_branch=$2
+            gate=$3
+            shift 3
+            if [ "$gate" = app ]; then set -- --event pull_request; fi
             prs=$(gh pr list --repo "${repository}" --base "${base_branch}" --state open --limit 100 --json number,headRefName,headRefOid,isDraft,isCrossRepository \
               --jq '.[] | select(.isDraft == false and .isCrossRepository == false) | select(.headRefName | test("^(dependabot/|bot/maintenance-)")) | [.number, .headRefName, .headRefOid] | @tsv')
             while IFS="$(printf '\t')" read -r pr branch commit_sha; do
-              if [ -z "${pr}" ]; then
-                continue
-              fi
+              [ -n "$pr" ] || continue
+              fallback=$gate
               case "${branch}" in
                 bot/maintenance-workflow-pins-*)
                   grep -Fqx "${repository} ${commit_sha}" "${validated_pins}" || continue
+                  fallback=pin
                   ;;
               esac
-              if ! gh api --silent "repos/${repository}/actions/workflows/build-pr.yml" >/dev/null 2>&1; then
-                echo "${repository}#${pr} has no standard build-pr.yml; leaving it open."
+              build_check=$(gh run list "$@" --repo "${repository}" --workflow build-pr.yml --branch "${branch}" --commit "${commit_sha}" --limit 1 --json status,conclusion --jq 'if length == 0 then "missing" else .[0] | (.conclusion // .status) end')
+              if [ "$build_check" = missing ] && [ "$fallback" = standard ] && [ "$dry_run" != true ]; then
+                gh workflow run build-pr.yml --repo "$repository" --ref "$branch" || echo "::warning::Could not start $repository#$pr."
                 continue
               fi
-              build_check=$(gh run list --repo "${repository}" --workflow build-pr.yml --branch "${branch}" --commit "${commit_sha}" --limit 1 --json status,conclusion --jq 'if length == 0 then "missing" else .[0] | (.conclusion // .status) end')
-              if [ "${build_check}" != 'success' ]; then
-                if [ "${build_check}" = 'missing' ]; then
-                  if [ "${dry_run}" = 'true' ]; then
-                    echo "Would start the normal PR build for ${repository}#${pr}."
-                  elif gh workflow run build-pr.yml --repo "${repository}" --ref "${branch}" >/dev/null 2>&1; then
-                    echo "Started the normal PR build for ${repository}#${pr}."
-                  else
-                    echo "${repository}#${pr} has no startable normal PR build at its current commit; leaving it open."
-                  fi
-                else
-                  echo "${repository}#${pr} has no successful normal PR build; leaving it open."
-                fi
+              if [ "$build_check" != success ]; then
+                echo "$repository#$pr is waiting for its PR build ($build_check)."
                 continue
               fi
               ready=$(gh pr view "${pr}" --repo "${repository}" --json isDraft,mergeStateStatus,statusCheckRollup \
@@ -410,9 +384,9 @@ jobs:
           sync_shared_workflow_refs "${GITHUB_SHA}"
 
           if [ "${workflow_refs_only}" != true ]; then
-            while IFS="$(printf '\t')" read -r repository default_branch; do
-              merge_ready_prs "${repository}" "${default_branch}"
-            done < "${repositories_file}"
+            while IFS="$(printf '\t')" read -r repository default_branch gate; do
+              merge_ready_prs "$repository" "$default_branch" "$gate"
+            done < "$merge_targets"
           fi
 
           test "${failures}" -eq 0

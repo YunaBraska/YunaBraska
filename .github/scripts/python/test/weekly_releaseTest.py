@@ -49,8 +49,8 @@ class WeeklyRelease(unittest.TestCase):
 echo "$*" >> "$CALLS"
 case "$*" in
   "repo list "*) printf 'YunaBraska/Sentrio\\tmain\\nYunaBraska/podlord\\tmain\\n' ;;
-  *contents/.github/workflows/release.yml*) echo '# yuna-release: true' ;;
-  *contents/.github/workflows?ref=main*) echo '.github/workflows/release.yml' ;;
+  *contents/.github/workflows/release.yml*|*contents/.github/workflows/other.yml*) echo '# yuna-release: true' ;;
+  *contents/.github/workflows?ref=main*) printf '.github/workflows/release.yml\\n%s\\n' "$EXTRA" ;;
   *weekly-releases.yml/runs*) echo 11 ;;
   *actions/runs/11/jobs*) printf '%s\\n' "$PRIOR" ;;
   "release list --repo YunaBraska/podlord "*) printf '%s\\n' "$TAG" ;;
@@ -98,6 +98,12 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.calls.read_text().count("/dispatches"), len(runs))
             self.assertEqual(json.loads(self.out.read_text().splitlines()[-1].removeprefix("runs=")), runs)
+
+    def test_incomplete_or_ambiguous_workflow_list_does_not_select_a_release(self):
+        for extra in ("other.yml", "unreadable.yml"):
+            result = self.step("discover", EXTRA=".github/workflows/" + extra)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((self.root / "releases.tsv").read_text(), "")
 
     def test_exact_product_or_no_dispatch_on_typo(self):
         for requested, count in [("podlord", 1), ("podlorrd", 0), ("*", 2), ("", 0)]:

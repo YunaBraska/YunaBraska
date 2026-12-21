@@ -81,24 +81,24 @@ jobs:
               continue
             fi
 
-            matches=0
-            for workflow_path in ${workflow_paths}; do
-              if ! gh api -H 'Accept: application/vnd.github.raw+json' "repos/${repository}/contents/${workflow_path}?ref=${default_branch}" > "${workflow_file}" 2>/dev/null; then
-                continue
+            candidate=''
+            while IFS= read -r workflow_path; do
+              [ -n "$workflow_path" ] || continue
+              if ! gh api -H 'Accept: application/vnd.github.raw+json' "repos/$repository/contents/$workflow_path?ref=$default_branch" > "$workflow_file"; then
+                echo "::warning::Skipping $repository because $workflow_path could not be read."
+                continue 2
               fi
-              if ! grep -Eq '^[[:space:]]*# yuna-release:[[:space:]]*true[[:space:]]*$' "${workflow_file}"; then
-                continue
+              grep -Eq '^[[:space:]]*# yuna-release:[[:space:]]*true[[:space:]]*$' "$workflow_file" || continue
+              if [ -n "$candidate" ]; then
+                echo "::warning::Skipping $repository because multiple release markers were found."
+                continue 2
               fi
-              matches=$((matches + 1))
-              printf '%s\t%s\t%s\n' "${repository}" "${default_branch}" "${workflow_path}" >> "${releases_file}"
-            done
-
-            if [ "${matches}" -gt 1 ]; then
-              echo "Skipping ${repository}: multiple release markers."
-              next_releases_file="${releases_file}.next"
-              awk -F "$(printf '\\t')" -v repository="${repository}" '$1 != repository' "${releases_file}" > "${next_releases_file}"
-              mv "${next_releases_file}" "${releases_file}"
-            fi
+              candidate=$workflow_path
+            done <<EOF
+          $workflow_paths
+          EOF
+            [ -n "$candidate" ] || continue
+            printf '%s\t%s\t%s\n' "$repository" "$default_branch" "$candidate" >> "$releases_file"
           done < "$RUNNER_TEMP/repos"
           if [ ! -s "$releases_file" ]; then
             echo "::error::No matching repository with one stable release workflow."
@@ -120,13 +120,12 @@ jobs:
 
           : > "$RUNNER_TEMP/runs"
           while IFS="$(printf '\t')" read -r repository default_branch workflow_path; do
-            release_changed=false
+            release_changed=true
             workflow_file=${workflow_path##*/}
             latest_tag=$(gh release list --repo "${repository}" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
 
-            if [ -z "${latest_tag}" ]; then
-              release_changed=true
-            else
+            if [ -n "${latest_tag}" ]; then
+              release_changed=false
               checkout=$(mktemp -d "${RUNNER_TEMP}/release.XXXXXX")
               files="${checkout}/files"
               git clone --quiet --no-checkout --no-tags --filter=blob:none --depth=1 --branch "$default_branch" \
@@ -140,20 +139,14 @@ jobs:
 
                 while IFS= read -r path; do
                   case "${path}" in
-                    docs/third-party/*)
-                      release_changed=true
-                      break
-                      ;;
+                    docs/third-party/*) ;;
                     README*|*/README*|docs/*|*/docs/*|*.md|.github/*|.editorconfig|.gitignore|LICENSE*|*/LICENSE*|\
                     .mvn/*|mvnw|mvnw.cmd|gradle/wrapper/*|gradlew|gradlew.bat|.nvmrc|.tool-versions|global.json|\
                     test/*|tests/*|Tests/*|*/Tests/*|spec/*|specs/*|*/test/*|*/tests/*|*/spec/*|*/specs/*|\
-                    example/*|examples/*|benchmark/*|benchmarks/*|*/example/*|*/examples/*|*/benchmark/*|*/benchmarks/*)
-                      ;;
-                    *)
-                      release_changed=true
-                      break
-                      ;;
+                    example/*|examples/*|benchmark/*|benchmarks/*|*/example/*|*/examples/*|*/benchmark/*|*/benchmarks/*) continue ;;
                   esac
+                  release_changed=true
+                  break
                 done < "${files}"
               fi
               rm -rf "${checkout}"
@@ -163,9 +156,7 @@ jobs:
             printf 'latest_tag=%s\n' "${latest_tag:-none}"
             printf 'release_changed=%s\n' "${release_changed}"
 
-            if [ "${release_changed}" = "false" ]; then
-              continue
-            fi
+            [ "$release_changed" = true ] || continue
             if [ "${dry_run}" = "true" ]; then
               echo "Would dispatch ${repository}:${workflow_file}@${default_branch}."
             elif id=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' "repos/$repository/actions/workflows/$workflow_file/dispatches" \
