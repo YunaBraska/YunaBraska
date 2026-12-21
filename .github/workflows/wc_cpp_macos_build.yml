@@ -118,7 +118,8 @@ jobs:
           if command -v ccache >/dev/null; then
             echo 'CMAKE_CXX_COMPILER_LAUNCHER=ccache' >> "$GITHUB_ENV"
           fi
-          identity=$( { xcodebuild -version; xcrun clang --version; xcrun --show-sdk-version; } | shasum -a 256 | cut -d ' ' -f 1)
+          versions=$(xcodebuild -version && xcrun clang --version && xcrun --sdk macosx --show-sdk-version)
+          identity=$(printf '%s\n' "$versions" | shasum -a 256 | cut -d ' ' -f 1)
           printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
       - name: "📥 Restore Dependencies"
         id: dependencies
