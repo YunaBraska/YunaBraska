@@ -32,29 +32,10 @@ jobs:
             /docs/app-store/
             /scripts/package-ios-app-store.sh
 
-      - name: "📚 Checkout the shared product catalog"
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          sparse-checkout-cone-mode: false
-          sparse-checkout: /.github/product-pages/
-          path: .shared-product-pages
-          persist-credentials: false
-
       - name: "📚 Stage the product catalog"
-        shell: sh
-        run: |
-          set -eu
-          shared=.shared-product-pages/.github/product-pages
-          for file in "$shared"/_data/* "$shared"/_includes/* "$shared"/assets/*; do
-            target="$PAGE_SOURCE/${file#"$shared"/}"
-            test ! -e "$target"
-            install -D -m 644 "$file" "$target"
-          done
+        uses: $/.github/product-pages
 
       - name: "📖 Configure Pages"
-        id: pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: "📖 Build Pages"
@@ -66,7 +47,7 @@ jobs:
           token: ${{ github.token }}
 
       - name: Check public pages and local Store materials
-        run: python3 -I .shared-product-pages/.github/product-pages/check-listing.py "$PAGE_SOURCE"
+        run: python3 -I "$PAGE_CHECKER" "$PAGE_SOURCE"
 
       - name: "📦 Upload Pages"
         if: inputs.publish && github.event_name != 'pull_request'

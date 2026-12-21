@@ -27,6 +27,7 @@ on:
       - .github/scripts/python/test/app_changesTest.py
       - .github/workflows/wc_product_pages.yml
       - .github/workflows/wc_build_pages.yml
+      - .github/product-pages/action.yml
       - .github/product-pages/check-listing.py
       - .github/scripts/python/test/store_listingTest.py
       - .github/actions/store-candidate/**
@@ -66,8 +67,14 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts/python/test -p app_releaseTest.py -v
       - name: Verify publisher authentication and failure cleanup
         run: python3 -m unittest discover -s .github/scripts/python/test -p swift_releaseTest.py -v
+      - uses: $/.github/product-pages
+        env:
+          PAGE_SOURCE: ${{ runner.temp }}/site
       - name: Check public site and App Store diagnostics
-        run: python3 -m unittest discover -s .github/scripts/python/test -p store_listingTest.py -v
+        run: |
+          cmp "$PAGE_CHECKER" .github/product-pages/check-listing.py
+          cmp "$RUNNER_TEMP/site/_data/product_catalog.yml" .github/product-pages/_data/product_catalog.yml
+          python3 -m unittest discover -s .github/scripts/python/test -p store_listingTest.py -v
       - name: Check documentation-only and mixed changes
         run: python3 -m unittest discover -s .github/scripts/python/test -p app_changesTest.py -v
       - id: setup
