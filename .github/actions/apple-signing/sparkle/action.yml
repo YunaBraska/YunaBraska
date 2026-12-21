@@ -23,5 +23,5 @@ runs:
       run: |
         set -eu
         sdk=$(mktemp -d "$RUNNER_TEMP/sparkle.XXXXXXXX")
-        tar -xf "$ARCHIVE" -C "$sdk" Sparkle.framework bin LICENSE
+        tar -xf "$ARCHIVE" -C "$sdk" ./Sparkle.framework ./bin ./LICENSE
         printf 'SPARKLE_ROOT=%s\nSPARKLE_TOOL=%s/sparkle.py\n' "$sdk" "$GITHUB_ACTION_PATH" >> "$GITHUB_ENV"
