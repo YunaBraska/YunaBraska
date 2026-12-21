@@ -50,7 +50,7 @@ def snapshots(env):
 
 def candidate(env, platform, app, numbers):
     if not numbers:
-        return ""
+        return "", []
 
     builds = apple(env, "builds", {
         "filter[app]": app, "filter[version]": ",".join(sorted(numbers)),
@@ -58,29 +58,35 @@ def candidate(env, platform, app, numbers):
         "fields[builds]": "version,processingState,buildAudienceType,expired,usesNonExemptEncryption",
     })
     matches = []
-    pending = False
+    pending = []
     for build in builds:
         info = build["attributes"]
         if info["version"] not in numbers or info["expired"] is not False or info["buildAudienceType"] != "APP_STORE_ELIGIBLE":
             continue
+        label = f"{platform} build {info['version']}"
         if info["processingState"] == "PROCESSING":
-            pending = True
+            pending.append(f"{label} is still processing. Wait for Apple to finish.")
         elif info["processingState"] == "VALID":
-            if info.get("usesNonExemptEncryption") is None:
-                pending = True
-            else:
+            if info.get("usesNonExemptEncryption") is not None:
                 matches.append(info["version"])
-    if not matches and pending:
-        raise SystemExit("Matching build is processing or missing export compliance. Check Apple before retrying.")
-    return max(matches, key=int, default="")
+            else:
+                pending.append(f"{label} needs an export compliance answer in App Store Connect.")
+    if matches:
+        return max(matches, key=int), []
+    return "", pending
 
 
 if __name__ == "__main__":
     try:
         numbers = snapshots(os.environ)
         app = app_id(os.environ) if numbers else None
-        macos = candidate(os.environ, "MAC_OS", app, numbers)
-        ios = candidate(os.environ, "IOS", app, numbers) if os.environ["IOS"] == "true" else None
+        macos, blockers = candidate(os.environ, "MAC_OS", app, numbers)
+        ios = None
+        if os.environ["IOS"] == "true":
+            ios, mobile_blockers = candidate(os.environ, "IOS", app, numbers)
+            blockers.extend(mobile_blockers)
+        if blockers:
+            raise SystemExit("\n".join(blockers))
         print("macos=" + macos)
         if ios is not None:
             print("ios=" + ios)

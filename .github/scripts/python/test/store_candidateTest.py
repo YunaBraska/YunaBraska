@@ -31,6 +31,8 @@ class StoreCandidateTest(unittest.TestCase):
         self.build = dict(version="73", processingState="VALID", buildAudienceType="APP_STORE_ELIGIBLE",
                           expired=False, usesNonExemptEncryption=False)
         self.requests = []
+        self.runs = [self.run_info]
+        self.mac_builds = [{"id": "123", "attributes": self.build}]
         self.mobile_builds = []
 
     def request(self, req, timeout):
@@ -42,7 +44,7 @@ class StoreCandidateTest(unittest.TestCase):
             self.assertEqual(req.get_header("Authorization"), "Bearer test")
             self.assertEqual(params["head_sha"], [self.env["GITHUB_SHA"]])
             self.assertEqual(url.path, "/repos/example/app/actions/workflows/build-merge.yml/runs")
-            data = {"workflow_runs": [self.run_info]}
+            data = {"workflow_runs": self.runs}
         else:
             self.assertEqual(url.hostname, "api.appstoreconnect.apple.com")
             token = req.get_header("Authorization").removeprefix("Bearer ")
@@ -55,9 +57,10 @@ class StoreCandidateTest(unittest.TestCase):
                 self.assertEqual(url.path, "/v1/builds")
                 platform = "MAC_OS" if self.requests.count(url.path) == 1 else "IOS"
                 for field, value in (("app", "42"), ("preReleaseVersion.platform", platform),
-                                     ("preReleaseVersion.version", "2026.1.2"), ("version", "73")):
+                                     ("preReleaseVersion.version", self.env["VERSION"])):
                     self.assertEqual(params[f"filter[{field}]"], [value])
-                data = {"data": [{"id": "123", "attributes": self.build}] if platform == "MAC_OS" else self.mobile_builds}
+                self.assertCountEqual(params["filter[version]"][0].split(","), [str(run["id"]) for run in self.runs])
+                data = {"data": self.mac_builds if platform == "MAC_OS" else self.mobile_builds}
         return BytesIO(json.dumps(data).encode())
 
     def resolve(self):
@@ -124,25 +127,28 @@ class StoreCandidateTest(unittest.TestCase):
         self.mobile_builds = [{"id": "456", "attributes": dict(self.build)}]
         self.assertEqual(self.resolve(), "macos=73\nios=73")
 
-    def test_pending_mobile_build_blocks_delivery_before_any_output(self):
+    def test_report_all_blocked_platforms_before_any_output(self):
         self.env["IOS"] = "true"
         self.mobile_builds = [{"id": "456", "attributes": dict(self.build, processingState="PROCESSING")}]
-        with self.assertRaises(SystemExit):
-            self.resolve()
-        self.assertEqual(self.output.getvalue(), "")
+        for answer in (False, None):
+            with self.subTest(mac_export_answer=answer), patch.dict(self.build, usesNonExemptEncryption=answer):
+                with self.assertRaisesRegex(SystemExit, "IOS build 73 is still processing") as error:
+                    self.resolve()
+                self.assertEqual("MAC_OS build 73 needs an export compliance answer" in str(error.exception), answer is None)
+                self.assertEqual(self.output.getvalue(), "")
 
     def test_a_different_release_date_needs_a_new_package(self):
-        response = self.request
-
-        def no_match(req, timeout):
-            if urlsplit(req.full_url).path == "/v1/builds":
-                self.assertEqual(parse_qs(urlsplit(req.full_url).query)["filter[preReleaseVersion.version]"], ["2026.1.3"])
-                return BytesIO(b'{"data":[]}')
-            return response(req, timeout)
-
         self.env["VERSION"] = "2026.1.3"
-        with patch.object(self, "request", no_match):
-            self.assertEqual(self.resolve(), "macos=")
+        self.mac_builds.clear()
+        self.assertEqual(self.resolve(), "macos=")
+
+    def test_another_snapshot_does_not_block_a_usable_build_on_the_same_platform(self):
+        self.runs.append(dict(self.run_info, id=100))
+        newer = dict(self.build, version="100", usesNonExemptEncryption=None)
+        self.mac_builds.insert(0, {"id": "124", "attributes": newer})
+        self.assertEqual(self.resolve(), "macos=73")
+        newer["usesNonExemptEncryption"] = False
+        self.assertEqual(self.resolve(), "macos=100")
 
     def test_unknown_source_is_never_an_apple_candidate(self):
         for change in (dict(head_sha="c" * 40), dict(head_branch="dev"), dict(conclusion="failure"),
@@ -158,9 +164,10 @@ class StoreCandidateTest(unittest.TestCase):
                 self.assertEqual(self.resolve(), "macos=")
 
     def test_unresolved_processing_or_compliance_does_not_trigger_a_duplicate(self):
-        for change in (dict(processingState="PROCESSING"), dict(usesNonExemptEncryption=None)):
+        for change, reason in ((dict(processingState="PROCESSING"), "is still processing"),
+                               (dict(usesNonExemptEncryption=None), "needs an export compliance answer")):
             with self.subTest(change=change), patch.dict(self.build, change):
-                with self.assertRaises(SystemExit):
+                with self.assertRaisesRegex(SystemExit, "MAC_OS build 73 " + reason):
                     self.resolve()
                 self.assertEqual(self.output.getvalue(), "")
 
