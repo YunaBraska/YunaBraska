@@ -12,7 +12,10 @@ runs:
       run: |
         import glob, hashlib, json, os, pathlib
 
-        paths = sorted({name for pattern in json.loads(os.environ["CACHE_INPUTS"])
+        patterns = json.loads(os.environ["CACHE_INPUTS"])
+        if not isinstance(patterns, list) or not all(isinstance(p, str) and p.strip() for p in patterns):
+            raise SystemExit("Expected a JSON list of non-empty dependency globs")
+        paths = sorted({name for pattern in patterns
                         for name in glob.glob(pattern, recursive=True) if pathlib.Path(name).is_file()})
         if not paths:
             raise SystemExit("Dependency cache input files are missing")
