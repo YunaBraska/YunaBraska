@@ -19,6 +19,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      PAGE_SOURCE: ${{ inputs.source }}
     steps:
       - name: "🧑‍💻 Checkout"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
@@ -42,8 +44,6 @@ jobs:
 
       - name: "📚 Stage the product catalog"
         shell: sh
-        env:
-          PAGE_SOURCE: ${{ inputs.source }}
         run: |
           set -eu
           shared=.shared-product-pages/.github/product-pages
@@ -66,7 +66,7 @@ jobs:
           token: ${{ github.token }}
 
       - name: Check public pages and local Store materials
-        run: python3 -I .shared-product-pages/.github/product-pages/check-listing.py
+        run: python3 -I .shared-product-pages/.github/product-pages/check-listing.py "$PAGE_SOURCE"
 
       - name: "📦 Upload Pages"
         if: inputs.publish && github.event_name != 'pull_request'
