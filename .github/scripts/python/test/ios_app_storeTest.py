@@ -70,7 +70,9 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
 case "$1" in
   create-keychain) > "$4" ;;
   import|set-keychain-settings|unlock-keychain|set-key-partition-list) ;;
-  cms) cat "$4" ;;
+  cms)
+    [ "$5" = -k ] && [ "$6" = "$KEYCHAIN" ] || { echo "Job keychain required" >&2; exit 1; }
+    cat "$4" ;;
   find-identity)
     echo '1) APP "Mac App Distribution: Fixture"'
     if [ "$INSTALLER" = yes ]; then echo '2) PKG "Mac Installer Distribution: Fixture"'; fi ;;
