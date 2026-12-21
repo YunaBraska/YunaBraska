@@ -21,7 +21,7 @@ class SparkleTransitionTest(unittest.TestCase):
         script = ROOT / ".github/actions/apple-signing/sparkle/sparkle.py"
         public = base64.b64encode(bytes(32)).decode()
         env = dict(PATH=os.environ["PATH"], SPARKLE_ROOT="/unused", GITHUB_REPOSITORY="example/Mac",
-                   UPDATE_PRIVATE_KEY="must-not-log", UPDATE_PUBLIC_KEY=public)
+                   UPDATE_PRIVATE_KEY=base64.b64encode(bytes(range(32))).decode(), UPDATE_PUBLIC_KEY=public)
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "app.zip"
             with zipfile.ZipFile(archive, "w") as package:

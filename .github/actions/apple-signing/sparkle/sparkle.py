@@ -21,7 +21,7 @@ def embed(app, sdk, feed, public):
     info = plistlib.loads(plist.read_bytes())
     info.update(SUFeedURL=feed, SUPublicEDKey=public, SURequireSignedFeed=True,
                 SURequireFeedBundleIdentifier=True, SUVerifyUpdateBeforeExtraction=True,
-                SUAllowsAutomaticUpdates=False, SUEnableAutomaticChecks=False)
+                SUAllowsAutomaticUpdates=False, SUScheduledCheckInterval=7 * 24 * 60 * 60)
     plist.write_bytes(plistlib.dumps(info))
     shutil.copyfile(sdk / "LICENSE", contents / "Resources/Sparkle-LICENSE.txt")
     framework = contents / "Frameworks/Sparkle.framework"
@@ -42,6 +42,8 @@ def embed(app, sdk, feed, public):
 
 def sign_feed(archive, sdk, feed, public):
     key = os.environ.pop("UPDATE_PRIVATE_KEY").strip().encode()
+    if len(base64.b64decode(key, validate=True)) != 32:
+        raise SystemExit("Invalid update signing key")
     with zipfile.ZipFile(archive) as package:
         plist, = [name for name in package.namelist() if name.endswith(".app/Contents/Info.plist") and name.count("/") == 2]
         info = plistlib.loads(package.read(plist))
@@ -49,6 +51,8 @@ def sign_feed(archive, sdk, feed, public):
             or not info.get("SURequireSignedFeed") or not info.get("SUVerifyUpdateBeforeExtraction")):
         raise SystemExit("Archive does not match the update channel")
     version = info["CFBundleVersion"]
+    if version != info["CFBundleShortVersionString"] or version != os.environ["VERSION"]:
+        raise SystemExit("Unexpected update version")
     prefix = f"{RELEASES}/download/{version}/"
     output = archive.with_name(feed.rsplit("/", 1)[1])
     with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
