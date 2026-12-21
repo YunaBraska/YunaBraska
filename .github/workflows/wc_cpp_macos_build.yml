@@ -87,6 +87,11 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: "🧾 Read Dependency Inputs"
+        id: files
+        uses: $/.github/actions/cache-inputs
+        env:
+          CACHE_INPUTS: ${{ inputs.cache_inputs }}
       - uses: $/.github/actions/apple-toolchain
       - name: 🔐 Check signing inputs
         shell: sh
@@ -107,8 +112,6 @@ jobs:
         uses: $/.github/actions/apple-signing/sparkle
       - name: "🧾 Read Toolchain"
         id: toolchain
-        env:
-          CACHE_INPUTS: ${{ inputs.cache_inputs }}
         shell: sh
         run: |
           set -eu
@@ -117,24 +120,12 @@ jobs:
           fi
           identity=$( { xcodebuild -version; xcrun clang --version; xcrun --show-sdk-version; } | shasum -a 256 | cut -d ' ' -f 1)
           printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
-          python3 - <<'PYHASH'
-          import glob, hashlib, json, os, pathlib
-          paths = sorted({name for pattern in json.loads(os.environ["CACHE_INPUTS"])
-                          for name in glob.glob(pattern, recursive=True) if pathlib.Path(name).is_file()})
-          if not paths:
-              raise SystemExit("Dependency cache input files are missing")
-          digest = hashlib.sha256()
-          for name in paths:
-              digest.update(name.encode() + b"\0" + pathlib.Path(name).read_bytes())
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write("inputs=" + digest.hexdigest() + "\n")
-          PYHASH
       - name: "📥 Restore Dependencies"
         id: dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ inputs.cache_paths }}
-          key: native-macos-${{ runner.arch }}-${{ steps.toolchain.outputs.identity }}-${{ steps.toolchain.outputs.inputs }}
+          key: native-macos-${{ runner.arch }}-${{ steps.toolchain.outputs.identity }}-${{ steps.files.outputs.digest }}
       - name: "📥 Restore Compiler Cache"
         if: env.CMAKE_CXX_COMPILER_LAUNCHER == 'ccache'
         id: compiler-cache

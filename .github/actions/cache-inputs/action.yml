@@ -1,0 +1,28 @@
+name: Native dependency fingerprint
+description: Hash matched paths and contents from the CACHE_INPUTS JSON glob list.
+outputs:
+  digest:
+    description: Dependency portion of the platform cache key.
+    value: ${{ steps.files.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - id: files
+      shell: python3 -I {0}
+      run: |
+        import glob, hashlib, json, os, pathlib
+
+        patterns = json.loads(os.environ["CACHE_INPUTS"])
+        if not isinstance(patterns, list) or not patterns or not all(isinstance(p, str) and p.strip() for p in patterns):
+            raise SystemExit("Expected a JSON list of non-empty dependency globs")
+        paths = set()
+        for pattern in patterns:
+            files = {name for name in glob.glob(pattern, recursive=True) if pathlib.Path(name).is_file()}
+            if not files:
+                raise SystemExit(f"No dependency cache input matches {pattern!r}")
+            paths.update(files)
+        digest = hashlib.sha256()
+        for name in sorted(paths):
+            digest.update(name.encode() + b"\0" + pathlib.Path(name).read_bytes())
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print("digest=" + digest.hexdigest(), file=output)

@@ -8,6 +8,8 @@ on:
       - .github/workflows/wc_app_plan.yml
       - .github/workflows/wc_app_delivery.yml
       - .github/actions/apple-signing/**
+      - .github/actions/cache-inputs/**
+      - .github/workflows/wc_cpp_linux_build.yml
       - .github/workflows/wc_cpp_macos_build.yml
       - .github/workflows/wc_dotnet_build_native.yml
       - .github/actions/app-version/**
@@ -60,6 +62,27 @@ jobs:
           NOTARY_ISSUER: ''
       - name: Verify the unsigned build needs no keychain
         run: test '${{ steps.unsigned.outputs.identity }}' = - && test -z '${{ steps.unsigned.outputs.keychain }}${{ steps.unsigned.outputs.notary_profile }}'
+      - id: files
+        uses: $/.github/actions/cache-inputs
+        env:
+          CACHE_INPUTS: '["LICENSE", "LICENSE"]'
+      - id: invalid
+        continue-on-error: true
+        uses: $/.github/actions/cache-inputs
+        env:
+          CACHE_INPUTS: '"*.md"'
+      - id: incomplete
+        continue-on-error: true
+        uses: $/.github/actions/cache-inputs
+        env:
+          CACHE_INPUTS: '["LICENSE", "missing-dependency/*.patch"]'
+      - name: Check native cache fingerprint and reject malformed or incomplete lists
+        run: |
+          expected=$( { printf 'LICENSE\0'; cat LICENSE; } | sha256sum | cut -d ' ' -f1)
+          test '${{ steps.files.outputs.digest }}' = "$expected"
+          test '${{ steps.invalid.outcome }}' = failure
+          test '${{ steps.incomplete.outcome }}' = failure
+          test -z '${{ steps.invalid.outputs.digest }}${{ steps.incomplete.outputs.digest }}'
       - name: Check app languages for Swift and Qt
         run: python3 -m unittest discover -s .github/scripts/python/test -p app_languagesTest.py -v
       - name: Check release decisions against real Git history
