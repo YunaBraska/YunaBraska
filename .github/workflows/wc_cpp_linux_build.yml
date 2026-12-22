@@ -61,9 +61,8 @@ jobs:
   build:
     name: "🐧 ${{ inputs.runner }} · ${{ inputs.mode }}"
     runs-on: ${{ inputs.runner }}
-    # Instrumented cold builds need time for compilation plus the full test run.
-    # Per-test deadlines and post-suite collection checks remain unchanged.
-    timeout-minutes: ${{ inputs.mode == 'sanitizers' && 90 || 60 }}
+    # Cold builds must finish packaging after the full test suite.
+    timeout-minutes: 90
     env:
       VERSION: ${{ inputs.version }}
       BUILD_MODE: ${{ inputs.mode }}
