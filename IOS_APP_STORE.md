@@ -4,18 +4,13 @@ The iPhone and iPad use one signed IPA. A stable release can upload that IPA for
 
 Use `app-version` to resolve the UTC date once and pass it to both Store packages. Both validate the calendar date before importing certificates. `apple-toolchain` selects the latest stable Xcode on the runner. The iOS SDK minimum still applies.
 
-Keep snapshot builds independent by commit. The shared TestFlight workflow queues up to 100 waiting deliveries per repository so a later build does not replace a waiting one. Builds can finish in a different order than their merges. Check the commit SHA when verifying a delivery.
+Pass `ios: true`, `app_name` and `bundle_id` to `wc_app_delivery.yml`. A main
+snapshot creates no tag. After Apple processes the build, an internal group with
+automatic distribution can use it. It does not invite new testers.
 
-For products with the standard Store packaging scripts, call `wc_apple_testflight.yml` after the snapshot check. Set `app_name` and `bundle_id`, and enable `ios` only for products that ship on iPhone and iPad. The beta uses the UTC date without leading zeros and the package workflow's build number. It creates no GitHub tag or release and does not select a build for the public listing. A new dispatch creates a new build number. In App Store Connect, enable automatic distribution on an internal TestFlight group to give its existing testers access after Apple processes a compliant build. This does not invite anyone to test.
-
-```mermaid
-flowchart LR
-  R[Stable release version] --> S[Apple Distribution certificate and profile]
-  S --> A[Product adapter builds a signed IPA]
-  A --> C[Shared identifier, version, architecture and signature checks]
-  C --> P[One-day IPA artifact]
-  P --> U[Shared App Store Connect upload]
-```
+[Distribution](GITHUB_RELEASES.md#retry-one-destination) checks iOS independently
+of macOS. The signed IPA remains available for 14 days. A retry uses the original
+release run number, not the new dispatch ID.
 
 The package workflow validates one signed arm64 IPA. It requires the registered bundle identifier, the stable marketing version, the GitHub run build number, an embedded Store profile and exactly the iPhone and iPad device families. The shared package and upload checks inspect the exact IPA for known payment and updater markers. They also require a non-empty camera purpose string when the app or its embedded code imports known iOS video capture APIs. Remove unused APIs where practical. The product owns truthful text and runtime permission tests. This is a targeted preflight, not a substitute for Apple validation or App Review.
 
