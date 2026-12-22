@@ -11,7 +11,6 @@ on:
       - .github/workflows/wc_apple_delivery.yml
       - .github/workflows/wc_ios_app_store.yml
       - .github/workflows/wc_macos_app_store.yml
-      - .github/workflows/wc_macos_app_store_upload.yml
       - .github/workflows/wc_cpp_macos_build.yml
       - .github/workflows/wc_swift_build_common.yml
       - .github/workflows/test-ios-app-store.yml

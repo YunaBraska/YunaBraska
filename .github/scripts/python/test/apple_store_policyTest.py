@@ -26,9 +26,9 @@ class AppleStorePolicyTest(unittest.TestCase):
         item.parent.mkdir(parents=True, exist_ok=True)
         item.write_bytes(value)
 
-    def check(self, artifact=None):
+    def check(self, artifact=None, **expected):
         return subprocess.run([sys.executable, str(CHECK), str(artifact or self.app)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, env=expected or None)
 
     def test_accepts_store_app_with_source_privacy_and_rating_links(self):
         self.write("Info.plist", plistlib.dumps({"CFBundleExecutable": "Fixture"}))
@@ -94,6 +94,22 @@ class AppleStorePolicyTest(unittest.TestCase):
         result = self.check(package)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("in-app purchase", result.stderr)
+
+    def test_upload_requires_the_exact_bundle_version_and_build_in_the_archive(self):
+        package = self.directory / "Fixture.ipa"
+        with ZipFile(package, "w") as archive:
+            archive.writestr("Payload/Fixture.app/Info.plist", plistlib.dumps({
+                "CFBundleIdentifier": "org.example.fixture", "CFBundleVersion": "23",
+                "CFBundleShortVersionString": "2026.1.1"}))
+        expected = dict(STORE_EXPECTED_BUNDLE="org.example.fixture", STORE_EXPECTED_VERSION="2026.1.1",
+                        STORE_EXPECTED_BUILD="23")
+        self.assertEqual(self.check(package, **expected).returncode, 0)
+        for key in expected:
+            for value in ("other", ""):
+                with self.subTest(key=key, value=value):
+                    result = self.check(package, **{**expected, key: value})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("CFBundle", result.stderr)
 
     def test_requires_camera_purpose_for_a_transitive_ipa_reference(self):
         package = self.directory / "Fixture.ipa"
@@ -207,6 +223,9 @@ exit 12
         result = self.check(package)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("Contents/Resources/donation.html", result.stderr)
+        swapped = self.check(package, STORE_EXPECTED_BUNDLE="org.example.other",
+                             STORE_EXPECTED_VERSION="2026.1.1", STORE_EXPECTED_BUILD="1")
+        self.assertIn("CFBundleIdentifier", swapped.stderr)
 
     def test_rejects_an_archive_with_two_top_level_apps(self):
         package = self.directory / "Fixture.ipa"
@@ -225,13 +244,17 @@ exit 12
         self.assertIn("Cannot check Store artifact", result.stderr)
 
     def test_checks_the_selected_package_before_apple_receives_it(self):
-        workflow = (ROOT / ".github/workflows/wc_macos_app_store_upload.yml").read_text()
+        workflow = (ROOT / ".github/workflows/wc_apple_delivery.yml").read_text().split("\n  upload:")[1]
         gate = workflow.index("uses: $/.github/actions/check-apple-store")
         credentials = workflow.index("API_PRIVATE_KEY:")
         self.assertLess(gate, credentials)
         self.assertLess(credentials, workflow.index("xcrun altool --upload-package"))
-        self.assertIn("package: ${{ steps.package.outputs.path }}", workflow)
-        self.assertIn("PACKAGE: ${{ steps.package.outputs.path }}", workflow)
+        self.assertIn("PACKAGE: app-store-package/${{ inputs.app_name }}.${{ inputs.platform == 'ios' && 'ipa' || 'pkg' }}", workflow)
+        self.assertIn("package: ${{ env.PACKAGE }}", workflow)
+        self.assertIn('xcrun altool --upload-package "${PACKAGE}"', workflow)
+        self.assertIn("STORE_EXPECTED_BUNDLE: ${{ inputs.bundle_id }}", workflow)
+        self.assertIn("STORE_EXPECTED_VERSION: ${{ inputs.version }}", workflow)
+        self.assertIn("STORE_EXPECTED_BUILD: ${{ needs.candidate.outputs.run || github.run_id }}", workflow)
 
 
 if __name__ == "__main__":

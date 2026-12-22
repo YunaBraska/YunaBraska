@@ -187,7 +187,7 @@ esac
         runner = next(line.split()[-1] for line in (workflows / "test-ios-app-store.yml").read_text().splitlines()
                       if line.strip().startswith("runs-on:"))
         self.assertRegex(runner, r"^xcode-[1-9][0-9]*$")
-        for name in ("ios_app_store", "macos_app_store", "macos_app_store_upload", "swift_build_common", "cpp_macos_build"):
+        for name in ("ios_app_store", "macos_app_store", "apple_delivery", "swift_build_common", "cpp_macos_build"):
             workflow = (workflows / f"wc_{name}.yml").read_text()
             with self.subTest(worker=name):
                 label = f'["{runner}", "macos-15-intel"]' if name == "cpp_macos_build" else f"runs-on: {runner}\n"
@@ -197,7 +197,7 @@ esac
                     self.assertIn("name: \"🍎 ${{ startsWith(matrix.runner, 'xcode-') && 'macos-latest' || matrix.runner }}\"", workflow)
                 self.assertIn("uses: $/.github/actions/apple-toolchain", workflow)
                 self.assertNotIn("/Applications/Xcode_", workflow)
-                if name not in ("cpp_macos_build", "macos_app_store_upload"):
+                if name != "cpp_macos_build":
                     self.assertIn("uses: $/.github/actions/app-version", workflow)
 
     def test_date_version_has_one_spelling_and_no_future_or_snapshot(self):

@@ -4,8 +4,9 @@ The direct and Store channels are separate. Direct releases remain Developer ID 
 
 The signed `.pkg` is retained for 14 days. The package job checks the bundle
 identity, sandbox, signature, absence of Sparkle and installer signature.
-The uploader checks that same file for payments and updaters before sending it
-to App Store Connect. Neither job submits an app for review.
+Before each upload, the signed package must match the planned bundle ID,
+version and build number and pass the payment and updater checks.
+Neither job submits an app for review.
 
 [Distribution](GITHUB_RELEASES.md#retry-one-destination) follows public downloads.
 Store outages must not prevent a direct release. Test user permissions, devices

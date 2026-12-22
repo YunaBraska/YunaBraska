@@ -35,14 +35,22 @@ SIGNING_DIRECTORIES = {"_CodeSignature", "_MASReceipt"}
 UNSUPPORTED_IOS_LOCALE = re.compile(r"cnr$|^[a-z]{2,8}(?:-[a-z]{4})?-[0-9]{3}(?:-|$)", re.IGNORECASE)
 
 
-def check_app(app, ios=False):
-    metadata = (app / "Contents" / "Info.plist", app / "Info.plist")
-    if app.is_symlink() or not any(path.is_file() and not path.parent.is_symlink()
-                                  and not path.is_symlink() for path in metadata):
+def check_app(app, artifact_type):
+    mac = artifact_type == ".pkg" or (artifact_type == ".app" and (app / "Contents").is_dir())
+    path = (app / "Contents" if mac else app) / "Info.plist"
+    if app.is_symlink() or path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         raise ValueError(f"Missing app bundle metadata: {app}")
-    if not ios and metadata[1].is_file():
-        info = plistlib.loads(metadata[1].read_bytes())
-        ios = isinstance(info, dict) and info.get("DTPlatformName") == "iphoneos"
+    info = plistlib.loads(path.read_bytes())
+    if not isinstance(info, dict):
+        raise ValueError("Expected bundle metadata dictionary")
+    ios = artifact_type == ".ipa" or (not mac and info.get("DTPlatformName") == "iphoneos")
+    expected = {"CFBundleIdentifier": os.getenv("STORE_EXPECTED_BUNDLE"),
+                "CFBundleShortVersionString": os.getenv("STORE_EXPECTED_VERSION"),
+                "CFBundleVersion": os.getenv("STORE_EXPECTED_BUILD")}
+    if any(value is not None for value in expected.values()):
+        for key, value in expected.items():
+            if not value or info.get(key) != value:
+                raise ValueError(f"{key} does not match the planned Store upload")
     profile = app / "Contents/embedded.provisionprofile"
     if not ios and not profile.is_symlink() and profile.is_file() and (profile.stat().st_mode & 0o444) != 0o444:
         yield profile.relative_to(app), "macOS provisioning profile is not readable by all users (90255)"
@@ -119,7 +127,7 @@ def main():
                 raise ValueError(f"Unsupported Store artifact extension: {artifact.suffix}")
             if len(apps) != 1:
                 raise ValueError(f"Expected one top-level app, found {len(apps)}")
-            for path, reason in check_app(apps[0], ios=artifact.suffix == ".ipa"):
+            for path, reason in check_app(apps[0], artifact.suffix):
                 print(f"Store policy violation: {reason} in {path}", file=sys.stderr)
                 failed = True
     except (OSError, ValueError, BadZipFile, subprocess.CalledProcessError) as error:

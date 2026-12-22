@@ -48,4 +48,4 @@ Each repository uses its own Base64 values. A provisioning profile is tied to on
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | Password for that export. |
 | `IOS_APP_STORE_PROFILE` | App Store provisioning profile for the product identifier. |
 
-The existing `MACOS_NOTARY_KEY`, `MACOS_NOTARY_KEY_ID` and `MACOS_NOTARY_ISSUER_ID` App Store Connect API key is reused by `wc_macos_app_store_upload.yml`. No second upload credential is needed. An accepted upload still requires Apple processing. TestFlight invitations, App Store metadata and App Review submission remain separate product actions.
+The existing `MACOS_NOTARY_KEY`, `MACOS_NOTARY_KEY_ID` and `MACOS_NOTARY_ISSUER_ID` App Store Connect API key is reused by `wc_apple_delivery.yml`. No second upload credential is needed. An accepted upload still requires Apple processing. TestFlight invitations, App Store metadata and App Review submission remain separate product actions.
