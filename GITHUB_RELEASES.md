@@ -79,7 +79,8 @@ Do not retry after an ambiguous response until the store status is known.
 - **Microsoft:** The workflow selects the retained MSIX from a main release run
   with successful publication and MSIX jobs on the tag commit, then checks the identity, version and
   architecture. Preview needs no Partner Center credentials. For an existing
-  live product with no pending draft, configure the [Partner Center application](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
+  live product with no pending draft, the workflow skips the same published
+  version and rejects downgrades or ambiguous package data. Configure the [Partner Center application](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
   and `AZURE_AD_TENANT_ID`, `SELLER_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
   `AZURE_AD_APPLICATION_SECRET`. The Store CLI submits the verified package.
   The [Monday dispatcher](AUTOMATION.md#microsoft-store-updates)

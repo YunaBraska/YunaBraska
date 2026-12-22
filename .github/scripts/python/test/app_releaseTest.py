@@ -1,4 +1,5 @@
 """Exercise the same date and publication entry point used by app workflows."""
+import json
 import os
 from pathlib import Path
 import re
@@ -46,6 +47,38 @@ class ChocolateyMetadataTest(unittest.TestCase):
             self.assertIsNotNone(query, variable)
             used = set(re.findall(rf"\${variable}\.(\w+)", workflow))
             self.assertEqual(used - set(query[1].split(",")), set(), variable)
+
+
+class MicrosoftDeliveryTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell required for the Microsoft Store check")
+    def test_only_a_newer_release_reaches_partner_center(self):
+        workflow = (VERSION.parents[2] / "workflows/store-submission.yml").read_text()
+        script = textwrap.dedent(workflow.split("Submit only an existing product", 1)[1].split("run: |\n", 1)[1])
+        service = """
+        $ErrorActionPreference = 'Stop'
+        function msstore {
+          switch ($args -join ' ') {
+            'reconfigure --tenantId t --sellerId s --clientId c --clientSecret k' {}
+            'apps get demo' { '{"id":"demo","packageIdentityName":"Demo","lastPublishedApplicationSubmission":{"id":"3"}}' }
+            'submission get demo' { $env:RESPONSE }
+            'publish demo.msix -id demo' { 'submitted' }
+            default { throw 'Unexpected Store command' }
+          }
+        }
+        """
+        for submission, versions, result in [
+            ("3", ["2026.1.1.0"], "submitted"), ("3", ["2026.2.1.42", "2026.1.1.0"], "skip"),
+            ("3", ["2026.10.1.0"], "stop"), ("3", [], "stop"), ("3", ["invalid"], "stop"),
+            ("4", ["2026.1.1.0"], "stop"),
+        ]:
+            with self.subTest(submission=submission, versions=versions):
+                response = dict(id=submission, applicationPackages=[dict(version=v) for v in versions])
+                env = dict(TENANT="t", SELLER="s", CLIENT="c", CLIENT_SECRET="k", PRODUCT_ID="demo", IDENTITY="Demo",
+                           PACKAGE="demo.msix", VERSION="2026.2.1", RESPONSE=json.dumps(response))
+                run = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-Command", service + script],
+                                     env=env, text=True, capture_output=True, timeout=15)
+                self.assertEqual(run.returncode == 0, result != "stop", run.stderr)
+                self.assertEqual("submitted" in run.stdout.splitlines(), result == "submitted", run.stdout)
 
 
 class AppReleaseTest(unittest.TestCase):

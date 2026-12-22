@@ -152,6 +152,7 @@ jobs:
           PRODUCT_ID: ${{ needs.release.outputs.product }}
           IDENTITY: ${{ needs.release.outputs.identity }}
           PACKAGE: ${{ steps.package.outputs.path }}
+          VERSION: ${{ inputs.version }}
           TENANT: ${{ secrets.AZURE_AD_TENANT_ID }}
           SELLER: ${{ secrets.SELLER_ID }}
           CLIENT: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
@@ -164,4 +165,14 @@ jobs:
           if ($app.id -ne $env:PRODUCT_ID -or $app.packageIdentityName -cne $env:IDENTITY -or !$app.lastPublishedApplicationSubmission.id -or $app.pendingApplicationSubmission.id) {
             throw 'Check product identity, previous publication and pending drafts in Partner Center.'
           }
+          $live = msstore submission get $env:PRODUCT_ID | ConvertFrom-Json
+          if ($live.id -cne $app.lastPublishedApplicationSubmission.id -or !$live.applicationPackages) {
+            throw 'Cannot confirm the published Microsoft Store packages.'
+          }
+          # The Store owns the fourth version component.
+          $latest = $live.applicationPackages | ForEach-Object {
+            [version]([version]::Parse($_.version).ToString(3))
+          } | Sort-Object -Descending | Select-Object -First 1
+          if ($latest -gt [version]$env:VERSION) { throw 'A newer Microsoft Store version is live.' }
+          if ($latest -eq [version]$env:VERSION) { Write-Host 'Already published.'; exit 0 }
           msstore publish $env:PACKAGE -id $env:PRODUCT_ID
