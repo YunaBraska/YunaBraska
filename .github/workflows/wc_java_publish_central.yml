@@ -68,6 +68,7 @@ jobs:
           distribution: temurin
           java-version: ${{ steps.java_info.outputs.java_version }}
           cache: maven
+          cache-dependency-path: .mvn/ci-dependencies
           mvn-server-credentials: |
             central:CENTRAL_USER:CENTRAL_PASS
             github:GITHUB_ACTOR:GITHUB_TOKEN
@@ -90,21 +91,8 @@ jobs:
         shell: sh
         run: |
           set -eu
+          set -- -B -Pcentral -DskipTests
           case "${{ steps.java_info.outputs.project_version }}" in
-            *-SNAPSHOT)
-              # Snapshots use Central's Maven snapshot endpoint and have no deployment state.
-              snapshot_log=$(mktemp)
-              trap 'rm -f "${snapshot_log}"' EXIT
-              if ${{ steps.java_info.outputs.cmd }} -B -Pcentral -DskipTests -DcentralSnapshotsUrl=https://central.sonatype.com/repository/maven-snapshots/ deploy >"${snapshot_log}" 2>&1; then
-                cat "${snapshot_log}"
-                exit 0
-              fi
-              cat "${snapshot_log}"
-              if grep -Fq 'HTTP Status: 429' "${snapshot_log}"; then
-                echo '::warning::Maven Central rate-limited this snapshot. The independent GitHub Packages publish job continues and the next snapshot retries Maven Central.'
-                exit 0
-              fi
-              exit 1
-              ;;
+            *-SNAPSHOT) set -- "$@" -DcentralSnapshotsUrl=https://central.sonatype.com/repository/maven-snapshots/ ;;
           esac
-          ${{ steps.java_info.outputs.cmd }} -B -Pcentral -DskipTests deploy
+          ${{ steps.java_info.outputs.cmd }} "$@" deploy

@@ -35,6 +35,44 @@ class PackageDelivery(unittest.TestCase):
             self.assertNotEqual("write", job["permissions"].get("contents"))
         self.assertEqual(["central"], [k for k, v in flow.items() if "secrets" in v])
 
+    def test_publisher_reports_failed_snapshot_even_when_maven_mentions_http_429(self):
+        for target in ("central", "github_packages"):
+            step = jobs("java_publish_" + target)["publish"]["steps"][-1]
+            script = step["run"].replace("${{ steps.java_info.outputs.project_version }}", "1.2.3-SNAPSHOT")
+            script = script.replace("${{ github.repository }}", "owner/project")
+            failed = """sh -c 'echo "from/to central HTTP Status: 429" >&2; exit 1' --"""
+            result = subprocess.run(["sh", "-ec", "sleep() { :; }\n" + script.replace("${{ steps.java_info.outputs.cmd }}", failed)],
+                                    text=True, capture_output=True)
+            self.assertEqual(1, (result.stdout + result.stderr).count("HTTP Status: 429"))
+            self.assertNotEqual(0, result.returncode)
+
+    def test_java_publishers_reuse_the_build_cache_after_version_stamping(self):
+        for workflow in ("build_common", "publish_central", "publish_github_packages"):
+            job, = jobs("java_" + workflow).values()
+            setup = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/setup-java@"))
+            self.assertEqual(".mvn/ci-dependencies", setup["with"].get("cache-dependency-path"))
+            if workflow == "build_common":
+                commit = next(step for step in job["steps"] if step.get("id") == "commit_info")
+                self.assertIn(".mvn", job["steps"][-1]["with"]["path"].splitlines())
+                with tempfile.TemporaryDirectory() as work:
+                    def key():
+                        subprocess.run(["sh", "-ec", commit["run"]], cwd=work, check=True, capture_output=True,
+                                       env={**os.environ, "GITHUB_OUTPUT": os.devnull})
+                        return (Path(work) / ".mvn/ci-dependencies").read_bytes()
+
+                    subprocess.run(["git", "init", "-q"], cwd=work, check=True)
+                    pom = Path(work) / "pom.xml"
+                    pom.write_text("<version>1</version>")
+                    subprocess.run(["git", "add", "pom.xml"], cwd=work, check=True)
+                    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                    "commit", "-qm", "base"], cwd=work, check=True)
+                    original = key()
+                    pom.write_text("<version>2-SNAPSHOT</version>")
+                    self.assertEqual(original, key())
+                    pom.write_text("<dependencies/>")
+                    subprocess.run(["git", "add", "pom.xml"], cwd=work, check=True)
+                    self.assertNotEqual(original, key())
+
     def test_date_versions_come_from_the_same_action_as_app_versions(self):
         for kind in ("java", "dotnet"):
             job, = jobs(kind + "_build_common").values()
