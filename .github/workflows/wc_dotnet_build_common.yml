@@ -64,12 +64,7 @@ jobs:
 
       - name: "📅 Read UTC Date"
         id: date_info
-        shell: sh
-        run: |
-          set -eu
-          date_version=$(date -u '+%Y.%m.%d' | sed -E 's/\.0+([0-9])/\.\1/g')
-          printf 'date_version=%s\n' "${date_version}"
-          printf 'date_version=%s\n' "${date_version}" >> "${GITHUB_OUTPUT}"
+        uses: $/.github/actions/app-version
 
       - name: "🔢 Read Semver"
         id: semver_info
@@ -88,7 +83,7 @@ jobs:
           if [ "${{ inputs.dry_run }}" = 'true' ]; then
             version="${{ steps.semver_info.outputs.next_snapshot }}"
           else
-            version="${{ steps.date_info.outputs.date_version }}"
+            version="${{ steps.date_info.outputs.version }}"
           fi
           test -n "${version}"
           printf 'dry_run=%s\n' "${{ inputs.dry_run }}"

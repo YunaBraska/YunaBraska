@@ -222,16 +222,18 @@ jobs:
                 continue
               fi
 
-              # Windows builds its MSIX after the GitHub release is visible.
+              # The independently verified MSIX may finish after the public downloads.
               if [ "${run%%:*}" = pending ]; then
                 if [ "$tap" = true ] || [ "$store" = true ]; then
                   echo "$repo $previous $id $tap $store" >> "$RUNNER_TEMP/next"
                 fi
                 continue
               fi
-              [ "$store" = true ] && [ "${run%%:*}" = success ] || continue
+              [ "$store" = true ] || continue
+              case "${run%%:*}" in success|failure) ;; *) continue ;; esac
               published=$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" \
-                --jq 'any(.jobs[]; (.name | endswith(" / release")) and .conclusion == "success")')
+                --jq '[.jobs[] | select(.conclusion == "success") | .name] |
+                  any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))')
               [ "$published" = true ] || continue
               sha=$(gh api "repos/$repo/commits/$tag" --jq .sha)
               if [ "$sha" != "${run#*:}" ] || ! gh workflow run store-submission.yml --repo "$GITHUB_REPOSITORY" --ref main \

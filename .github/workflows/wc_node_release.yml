@@ -19,7 +19,7 @@ on:
         value: ${{ jobs.build.outputs.commit_sha }}
       release:
         description: Create the GitHub release.
-        value: ${{ jobs.mode.outputs.release }}
+        value: ${{ jobs.version.outputs.release }}
       version:
         description: Resolved release version.
         value: ${{ jobs.version.outputs.version }}
@@ -37,13 +37,14 @@ jobs:
     permissions:
       contents: read
     outputs:
-      latest_tag: ${{ steps.latest_tag.outputs.latest_tag }}
+      release: ${{ steps.release_info.outputs.release }}
       version: ${{ steps.version_info.outputs.version }}
     steps:
       - name: "🧑‍💻 Checkout"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: "🏷️ Read Latest Tag"
         id: latest_tag
@@ -80,36 +81,22 @@ jobs:
           printf 'version=%s\n' "${version}"
           printf 'version=%s\n' "${version}" >> "${GITHUB_OUTPUT}"
 
-  mode:
-    needs:
-      - version
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      release: ${{ steps.release_info.outputs.release }}
-    steps:
-      - name: "🧑‍💻 Checkout"
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          fetch-depth: 0
-
       - name: "🏷️ Release Mode"
         id: release_info
         shell: sh
         run: |
           set -eu
           release=false
-          if [ "${{ inputs.force }}" = 'true' ] || [ -z "${{ needs.version.outputs.latest_tag }}" ]; then
+          if [ "${{ inputs.force }}" = 'true' ] || [ -z "${{ steps.latest_tag.outputs.latest_tag }}" ]; then
             release=true
-          elif ! git diff --quiet "${{ needs.version.outputs.latest_tag }}"..HEAD -- action.yml package.json package-lock.json src dist licenses.csv; then
-            release=true
+          else
+            changes=$(git diff --name-only "${{ steps.latest_tag.outputs.latest_tag }}"..HEAD -- action.yml package.json package-lock.json src dist licenses.csv)
+            if [ -n "$changes" ]; then release=true; fi
           fi
           if [ "${GITHUB_REF}" != "refs/heads/${{ github.event.repository.default_branch }}" ]; then
             release=false
           fi
-          printf 'latest_tag=%s\n' "${{ needs.version.outputs.latest_tag || 'none' }}"
+          printf 'latest_tag=%s\n' "${{ steps.latest_tag.outputs.latest_tag || 'none' }}"
           printf 'release=%s\n' "${release}"
           printf 'release=%s\n' "${release}" >> "${GITHUB_OUTPUT}"
 

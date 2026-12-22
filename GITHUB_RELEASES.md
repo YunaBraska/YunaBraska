@@ -38,6 +38,28 @@ can mint tokens for all installed repositories, so protect the workflows on
 main in every app. Rotate the key across all environments before revoking
 the previous key.
 
+## Retry one destination
+
+After the publisher makes the GitHub release public, each app runs
+`distribution.yml`. Apple uploads run independently per platform, alongside
+Chocolatey and Snap package tests where supported. No distribution job can
+create a tag, publish a GitHub release or send an app to App Review.
+
+For example, to recover only Chocolatey, choose the app's **Distribution**
+workflow on `main`, or run:
+
+```sh
+gh workflow run distribution.yml --repo YunaBraska/SquadSpeak --ref main -f version=2026.12.22 -f target=chocolatey
+```
+
+Apple retries use the latest stable version. They check the original publisher,
+tag SHA and main run, then look for an eligible build for that platform, version
+and exact commit. An unresolved upload stops that platform. For a missed upload,
+reuse the retained signed package when available. For apps with native Store inputs,
+sign only the archives from the original run and exact commit. If they expired,
+stop instead of substituting another build.
+Use **Re-run failed jobs** for failures before publication, not a second release.
+
 ## Send an existing release to a store
 
 Use [Store submission](https://github.com/YunaBraska/YunaBraska/actions/workflows/store-submission.yml)
@@ -55,10 +77,11 @@ Do not retry after an ambiguous response until the store status is known.
   `APPLE_REVIEW_ISSUER_ID` and `APPLE_REVIEW_KEY` (raw private key) for a
   [team key allowed to submit](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-app/).
   Keep the existing developer upload key separate.
-- **Microsoft:** The workflow selects the retained MSIX from the successful
-  stable release on the tag commit, then checks the identity, version and
+- **Microsoft:** The workflow selects the retained MSIX from a main release run
+  with successful publication and MSIX jobs on the tag commit, then checks the identity, version and
   architecture. Preview needs no Partner Center credentials. For an existing
-  live product with no pending draft, configure the [Partner Center application](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
+  live product with no pending draft, the workflow skips the same published
+  version and rejects downgrades or ambiguous package data. Configure the [Partner Center application](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
   and `AZURE_AD_TENANT_ID`, `SELLER_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
   `AZURE_AD_APPLICATION_SECRET`. The Store CLI submits the verified package.
   The [Monday dispatcher](AUTOMATION.md#microsoft-store-updates)

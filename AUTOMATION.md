@@ -65,9 +65,9 @@ Missing evidence keeps the current runner. The Intel build stays separate.
 
 Java releases have one versioning contract. Normal projects use the UTC date and
 NATS uses its declared upstream release. The shared Java workflow defaults to a
-snapshot. Only the standard `release.yml` passes `stable_release: true`. The
-synchronization removes the obsolete `semver_strategy: snapshot` caller setting,
-so an old workflow cannot preserve a conflicting version rule.
+snapshot. Only the standard `release.yml` requests stable delivery. Java callers
+use [the shared delivery workflow](JAVA_CI_CD.md#full-github--maven-release).
+Pin updates validate workflow inputs instead of rewriting permissions or release policy.
 
 The weekly release must find exactly one marked workflow. If a listed workflow
 cannot be read, that repository is skipped rather than guessing which one to run.
@@ -109,8 +109,8 @@ It never imports the central bot credential or waits for Monday maintenance.
 
 On the first attempt of a scheduled Monday run, PodLord and SquadSpeak also
 trigger [Microsoft Store submission](GITHUB_RELEASES.md#send-an-existing-release-to-a-store).
-The dispatcher waits for the full release to succeed, including the MSIX build,
-and matches the new tag to the run's commit. The separate Store run reports the
+The dispatcher checks the publication job, the installed MSIX test and the
+tag commit independently of unrelated channels. Cancelled runs are ineligible. The separate Store run reports the
 submission result. A manual dispatch or rerun never automatically submits.
 If the four-hour watch expires, the build continues. Check Partner Center and
 the Store run before submitting a missed update manually.

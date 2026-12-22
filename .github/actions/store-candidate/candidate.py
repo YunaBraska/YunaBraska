@@ -1,6 +1,7 @@
-"""Reuse only the shared snapshot workflow's run-ID build for the release commit."""
+"""Resolve one Apple platform against the exact published revision and trusted main builds."""
 import json
 import os
+import re
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -36,22 +37,61 @@ def app_id(env):
     return apps[0]["id"]
 
 
-def snapshots(env):
-    query = urlencode({"branch": "main", "head_sha": env["GITHUB_SHA"], "status": "success", "per_page": 100})
-    url = f"https://api.github.com/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/build-merge.yml/runs?{query}"
-    runs = request_json(url, env["GH_TOKEN"])
-    return {str(run["id"]) for run in runs["workflow_runs"]
-            if run["head_sha"] == env["GITHUB_SHA"] and run["head_branch"] == "main"
-            and run["event"] in ("push", "workflow_dispatch") and run["conclusion"] == "success"
-            and run["path"] == ".github/workflows/build-merge.yml"
-            and any(w["path"].startswith("YunaBraska/YunaBraska/.github/workflows/wc_app_delivery.yml@")
-                    for w in run.get("referenced_workflows", []))}
+def github(env, resource):
+    return request_json(f"https://api.github.com/repos/{env['GITHUB_REPOSITORY']}/{resource}", env["GH_TOKEN"])
 
 
-def candidate(env, platform, app, numbers):
-    if not numbers:
-        return "", []
+def pinned(run):
+    return any(re.fullmatch(r"YunaBraska/YunaBraska/\.github/workflows/wc_app_delivery\.yml@[a-f0-9]{40}", w["path"])
+               for w in run.get("referenced_workflows", []))
 
+
+def release_builds(env):
+    version = env["VERSION"]
+    release = github(env, "releases/latest")
+    sha = release["target_commitish"]
+    if (release["draft"] or release["prerelease"] or release["name"] != version or release["tag_name"] != version
+            or release["author"]["login"] != "nanonative-release-publisher[bot]" or not re.fullmatch("[a-f0-9]{40}", sha)
+            or github(env, f"git/ref/tags/{version}")["object"]["sha"] != sha):
+        raise SystemExit("Expected the current stable release from the protected publisher and its original tag.")
+    if not ((env["GITHUB_EVENT_NAME"] == "release" and env["GITHUB_REF"] == f"refs/tags/{version}" and env["GITHUB_SHA"] == sha)
+            or (env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env["GITHUB_REF"] == "refs/heads/main")):
+        raise SystemExit("Only a published release or a retry on main may deliver this version.")
+
+    def runs(workflow):
+        result = github(env, f"actions/workflows/{workflow}/runs?branch=main&head_sha={sha}&per_page=100")
+        for run in result["workflow_runs"]:
+            if (run["head_sha"] == sha and run["head_branch"] == "main" and run["path"] == f".github/workflows/{workflow}"
+                    and pinned(run)):
+                yield run
+
+    published = release["published_at"]
+    publishers = [str(run["id"]) for run in runs("release.yml") if run["event"] == "workflow_dispatch"
+                  for job in github(env, f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+                  if job["name"].endswith(" / release") and job["started_at"] and job["started_at"] <= published
+                  and (job["conclusion"] == "success" and published <= job["completed_at"]
+                       or job["conclusion"] is None and job["status"] == "in_progress")]
+    if len(publishers) != 1:
+        raise SystemExit("Expected one main publication for this tag. Verify the release run before retrying.")
+    snapshots = {str(run["id"]) for run in runs("build-merge.yml")
+                 if run["event"] in ("push", "workflow_dispatch") and run["conclusion"] == "success"}
+    return sha, publishers[0], snapshots
+
+
+def retained_package(env, sha):
+    if env["GITHUB_EVENT_NAME"] != "workflow_dispatch":
+        return ""
+    name = "ios-app-store-package" if env["PLATFORM"] == "IOS" else "app-store-package"
+    for run in github(env, f"actions/runs?event=release&head_sha={sha}&per_page=100")["workflow_runs"]:
+        if (run["event"] == "release" and run["head_sha"] == sha and run["head_branch"] == env["VERSION"]
+                and run["path"] == ".github/workflows/distribution.yml" and pinned(run)):
+            files = github(env, f"actions/runs/{run['id']}/artifacts?name={name}")["artifacts"]
+            if len(files) == 1 and files[0]["name"] == name and not files[0]["expired"] and files[0]["size_in_bytes"] > 0:
+                return str(run["id"])
+    return ""
+
+
+def candidate(env, platform, app, numbers, run):
     builds = apple(env, "builds", {
         "filter[app]": app, "filter[version]": ",".join(sorted(numbers)),
         "filter[preReleaseVersion.version]": env["VERSION"], "filter[preReleaseVersion.platform]": platform,
@@ -61,6 +101,8 @@ def candidate(env, platform, app, numbers):
     pending = []
     for build in builds:
         info = build["attributes"]
+        if info["version"] == run:
+            pending.append(f"{platform} build {run} already exists. Inspect it before another upload.")
         if info["version"] not in numbers or info["expired"] is not False or info["buildAudienceType"] != "APP_STORE_ELIGIBLE":
             continue
         label = f"{platform} build {info['version']}"
@@ -78,18 +120,13 @@ def candidate(env, platform, app, numbers):
 
 if __name__ == "__main__":
     try:
-        numbers = snapshots(os.environ)
-        app = app_id(os.environ) if numbers else None
-        macos, blockers = candidate(os.environ, "MAC_OS", app, numbers)
-        ios = None
-        if os.environ["IOS"] == "true":
-            ios, mobile_blockers = candidate(os.environ, "IOS", app, numbers)
-            blockers.extend(mobile_blockers)
+        retry = os.environ.get("RECHECK_BUILD")
+        revision, run, snapshots = (os.environ["GITHUB_SHA"], retry, set()) if retry else release_builds(os.environ)
+        build, blockers = candidate(os.environ, os.environ["PLATFORM"], app_id(os.environ), snapshots | {run}, run)
         if blockers:
             raise SystemExit("\n".join(blockers))
-        print("macos=" + macos)
-        if ios is not None:
-            print("ios=" + ios)
+        source = "" if retry or build else retained_package(os.environ, revision)
+        print(f"revision={revision}\nrun={run}\nbuild={build}\nsource={source}")
     except HTTPError as error:
         service = "GitHub" if error.url.startswith("https://api.github.com/") else "App Store Connect"
         raise SystemExit(f"Cannot verify prior delivery ({service} HTTP {error.code}). No new upload attempted.") from None

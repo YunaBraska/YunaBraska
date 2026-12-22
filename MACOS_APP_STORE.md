@@ -2,20 +2,15 @@
 
 The direct and Store channels are separate. Direct releases remain Developer ID signed, notarized, and may use signed Sparkle feeds. A Store package is sandboxed, contains no Sparkle framework, and is signed with Mac App Distribution plus Mac Installer Distribution.
 
-```mermaid
-flowchart LR
-  R[Stable release version] --> V[Store version and GitHub run build number]
-  V --> S[Job keychain and profile]
-  S --> A[Repository adapter builds signed app]
-  A --> P[Shared package build and signing]
-  P --> C[Check sandbox, identity, no Sparkle, package signature]
-  C --> R[One-day review artifact]
-  R --> U[Explicit upload workflow]
-```
+The signed `.pkg` is retained for 14 days. The package job checks the bundle
+identity, sandbox, signature, absence of Sparkle and installer signature.
+Before each upload, the signed package must match the planned bundle ID,
+version and build number and pass the payment and updater checks.
+Neither job submits an app for review.
 
-The package workflow verifies the final Store bundle's identifier, hardened signature, sandbox entitlement, absence of Sparkle, and signed installer package. Its one-day artifact contains only the signed `.pkg`, which is the sole file the upload workflow accepts. GitHub's hosted macOS runners have no usable GUI session, so starting a GUI app there is not a valid acceptance test. User-granted microphone, camera, screen-recording, audio-device, and network behavior remain product acceptance tests in a normal macOS login session.
-
-The package workflow never uploads a build or submits an App Store version by itself. The separate `wc_macos_app_store_upload.yml` inspects the exact signed upload file before passing it to `xcrun altool`. The gate checks for known donation and external checkout links, in-app purchase APIs or configuration, and Sparkle files or configuration. It also runs for TestFlight and for products that build their own Store packages. Static checks cannot prove there are no dynamically constructed links or product-specific updaters. Product tests must still verify that Store builds expose no payments or independent update paths. The upload job never submits a version for App Review. A configured stable Swift release chains both jobs before its GitHub tag and release, so a failed Store upload cannot leave a successful public release behind.
+[Distribution](GITHUB_RELEASES.md#retry-one-destination) follows public downloads.
+Store outages must not prevent a direct release. Test user permissions, devices
+and dynamic links on a real Mac. Static checks do not replace these tests.
 
 ## Contract
 
@@ -31,7 +26,7 @@ The adapter receives these environment values:
 | --- | --- |
 | `APP_STORE_BUNDLE_ID` | Registered Store identifier. |
 | `APP_STORE_MARKETING_VERSION` | Exact stable release version. |
-| `APP_STORE_BUILD_NUMBER` | GitHub run ID. It always increases without a manual counter. |
+| `APP_STORE_BUILD_NUMBER` | Original snapshot or release run ID. Retries reuse it. |
 | `APP_STORE_BUILD` | `1` for every Store package. Product adapters pass it into their build so Store-only source conditions can remove disallowed features. |
 | `APP_STORE_TEAM_ID` | Team from the selected provisioning profile. |
 | `MACOS_SIGNING_KEYCHAIN` | Private job keychain. Pass `--keychain "$MACOS_SIGNING_KEYCHAIN"` to each signing command. |

@@ -1,0 +1,39 @@
+name: Java packages
+
+on:
+  workflow_call:
+    inputs:
+      version: {type: string, required: true}
+      docker: {type: boolean}
+      maven_central: {type: boolean, default: true}
+      github_packages: {type: boolean, default: true}
+    secrets:
+      CENTRAL_USER: {required: true}
+      CENTRAL_PASS: {required: true}
+      GPG_SIGNING_KEY: {required: true}
+      GPG_PASSPHRASE: {required: true}
+
+permissions: {}
+
+jobs:
+  central:
+    if: inputs.maven_central
+    permissions: {actions: read, contents: read, deployments: write, packages: read}
+    uses: ./.github/workflows/wc_java_publish_central.yml
+    secrets:
+      CENTRAL_USER: ${{ secrets.CENTRAL_USER }}
+      CENTRAL_PASS: ${{ secrets.CENTRAL_PASS }}
+      GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+      GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+
+  packages:
+    if: inputs.github_packages
+    permissions: {actions: read, contents: read, deployments: write, packages: write}
+    uses: ./.github/workflows/wc_java_publish_github_packages.yml
+
+  docker:
+    if: inputs.docker
+    permissions: {actions: read, packages: write}
+    uses: ./.github/workflows/wc_java_publish_docker.yml
+    with:
+      version: ${{ inputs.version }}

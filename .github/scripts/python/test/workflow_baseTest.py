@@ -239,6 +239,24 @@ class WeeklyMergeTest(unittest.TestCase):
             (action / "action.yml").touch()
             subprocess.run(check, check=True)
 
+    def test_release_pin_upgrade_needs_matching_publication_trigger_and_product(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        app = Path(folder.name)
+        shared = app / "shared"
+        shared.mkdir()
+        (shared / "wc_app_delivery.yml").write_text("on:\n  workflow_call:\n    inputs:\n"
+            "      mode: {type: string}\n      bundle_id: {type: string}\n")
+        job = "    uses: YunaBraska/YunaBraska/.github/workflows/wc_app_delivery.yml@" + "a"*40
+        (app / "release.yml").write_text("jobs:\n  delivery:\n" + job + "\n    with: {mode: release, bundle_id: org.demo}\n")
+        check = ["ruby", SCRIPT.with_name("check-workflow-calls.rb"), app, shared, "a"*40]
+        self.assertNotEqual(subprocess.run(check, capture_output=True).returncode, 0)
+        for event, bundle, ok in [("created", "org.demo", False), ("published", "org.other", False),
+                                  ("published", "org.demo", True)]:
+            (app / "distribution.yml").write_text("on:\n  release:\n    types: [" + event + "]\njobs:\n  apple:\n" +
+                job + "\n    with: {mode: distribution, bundle_id: " + bundle + "}\n")
+            self.assertEqual(subprocess.run(check, capture_output=True).returncode == 0, ok)
+
     def test_candidate_workflow_must_accept_the_actual_app_call(self):
         validator = SCRIPT.with_name("check-workflow-calls.rb")
         with tempfile.TemporaryDirectory() as tmp:

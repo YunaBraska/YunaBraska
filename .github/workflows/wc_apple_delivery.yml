@@ -1,0 +1,142 @@
+name: Apple delivery
+
+on:
+  workflow_call:
+    inputs:
+      platform: {type: string, required: true}
+      mode: {type: string, required: true}
+      version: {type: string, required: true}
+      app_name: {type: string, required: true}
+      bundle_id: {type: string, required: true}
+      qualified_inputs: {type: boolean}
+
+concurrency:
+  group: apple-${{ inputs.platform }}-${{ inputs.version }}
+  queue: max
+
+jobs:
+  candidate:
+    if: inputs.mode == 'snapshot' || inputs.mode == 'distribution'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      build: ${{ steps.lookup.outputs.build }}
+      revision: ${{ steps.lookup.outputs.revision || github.sha }}
+      run: ${{ steps.lookup.outputs.run }}
+      source: ${{ steps.lookup.outputs.source }}
+    steps:
+      - name: Validate the planned version and source
+        uses: $/.github/actions/app-version
+        with:
+          version: ${{ inputs.version || 'invalid' }}
+      - if: inputs.mode == 'snapshot'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) exit 1 ;; esac
+      - if: inputs.mode == 'distribution'
+        id: setup
+        uses: $/.github/actions/store-candidate/setup
+      - id: lookup
+        if: inputs.mode == 'distribution'
+        env:
+          CANDIDATE: ${{ steps.setup.outputs.candidate }}
+          PLATFORM: ${{ inputs.platform == 'ios' && 'IOS' || 'MAC_OS' }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: '"$STORE_PYTHON" -I "$CANDIDATE" >> "$GITHUB_OUTPUT"'
+
+  macos:
+    needs: candidate
+    if: inputs.platform == 'macos' && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
+    uses: ./.github/workflows/wc_macos_app_store.yml
+    with: &package
+      app_name: ${{ inputs.app_name }}
+      bundle_id: ${{ inputs.bundle_id }}
+      version: ${{ inputs.version }}
+      ref: ${{ needs.candidate.outputs.revision }}
+      build_number: ${{ needs.candidate.outputs.run }}
+      qualified_run: ${{ inputs.qualified_inputs && (needs.candidate.outputs.run || format('{0}', github.run_id)) || '' }}
+    secrets: inherit
+
+  ios:
+    needs: candidate
+    if: inputs.platform == 'ios' && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
+    uses: ./.github/workflows/wc_ios_app_store.yml
+    with: *package
+    secrets: inherit
+
+  upload:
+    needs: [candidate, macos, ios]
+    if: >-
+      !cancelled() && needs.candidate.result == 'success' && needs.candidate.outputs.build == '' &&
+      (needs.candidate.outputs.source != '' || needs.macos.result == 'success' || needs.ios.result == 'success')
+    name: "🛍️ upload"
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    env:
+      PACKAGE: app-store-package/${{ inputs.app_name }}.${{ inputs.platform == 'ios' && 'ipa' || 'pkg' }}
+    steps:
+      - uses: $/.github/actions/apple-toolchain
+      - name: "📥 Download Store Upload"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          github-token: ${{ needs.candidate.outputs.source && github.token || '' }}
+          run-id: ${{ needs.candidate.outputs.source || github.run_id }}
+          name: ${{ inputs.platform == 'ios' && 'ios-app-store-package' || 'app-store-package' }}
+          path: app-store-package
+
+      - name: Check Apple Store bundle policy
+        uses: $/.github/actions/check-apple-store
+        env:
+          STORE_EXPECTED_BUNDLE: ${{ inputs.bundle_id }}
+          STORE_EXPECTED_VERSION: ${{ inputs.version }}
+          STORE_EXPECTED_BUILD: ${{ needs.candidate.outputs.run || github.run_id }}
+        with:
+          package: ${{ env.PACKAGE }}
+
+      - if: github.run_attempt != '1'
+        id: setup
+        uses: $/.github/actions/store-candidate/setup
+      - name: Recheck Apple when GitHub retries an interrupted upload
+        if: github.run_attempt != '1'
+        id: retry
+        env:
+          CANDIDATE: ${{ steps.setup.outputs.candidate }}
+          RECHECK_BUILD: ${{ needs.candidate.outputs.run || github.run_id }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+          VERSION: ${{ inputs.version }}
+          PLATFORM: ${{ inputs.platform == 'ios' && 'IOS' || 'MAC_OS' }}
+          API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: '"$STORE_PYTHON" -I "$CANDIDATE" >> "$GITHUB_OUTPUT"'
+
+      - name: "🔎 Validate and Upload"
+        if: steps.retry.outputs.build == ''
+        shell: sh
+        env:
+          API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: |
+          set -eu
+          key_dir=$(mktemp -d "${RUNNER_TEMP}/app-store-connect.XXXXXX")
+          trap 'rm -rf "${key_dir}"' 0 HUP INT TERM
+          umask 077
+          printf '%s' "${API_PRIVATE_KEY}" > "${key_dir}/AuthKey_${API_KEY}.p8"
+          export API_PRIVATE_KEYS_DIR="${key_dir}"
+          xcrun altool --validate-app "${PACKAGE}" --api-key "${API_KEY}" --api-issuer "${API_ISSUER}" --output-format json
+          xcrun altool --upload-package "${PACKAGE}" --api-key "${API_KEY}" --api-issuer "${API_ISSUER}" --output-format json
+          printf 'app_store_upload=accepted\n'
