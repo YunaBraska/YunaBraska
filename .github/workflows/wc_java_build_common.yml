@@ -105,6 +105,10 @@ jobs:
         shell: sh
         run: |
           set -eu
+          # Freeze the dependency inputs before versions:set rewrites the POM.
+          mkdir -p .mvn
+          git ls-files --stage -- 'pom.xml' '*/pom.xml' '.mvn/extensions.xml' '.mvn/wrapper/maven-wrapper.properties' > .mvn/ci-dependencies
+          test -s .mvn/ci-dependencies
           commit_sha=$(git rev-parse HEAD)
           build_output_timestamp=$(git log -1 --format=%cI HEAD)
           printf 'commit_sha=%s\n' "${commit_sha}"
@@ -187,6 +191,7 @@ jobs:
           distribution: temurin
           java-version: ${{ steps.java_info.outputs.java_version }}
           cache: maven
+          cache-dependency-path: .mvn/ci-dependencies
           server-id: github
           server-username-env-var: GITHUB_ACTOR
           server-password-env-var: GITHUB_TOKEN
