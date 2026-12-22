@@ -1,12 +1,23 @@
 """Exercise the same date and publication entry point used by app workflows."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 
 VERSION = Path(__file__).resolve().parents[3] / "actions/app-version/version.py"
+
+
+class ChocolateyMetadataTest(unittest.TestCase):
+    def test_publisher_requests_every_github_field_it_reads(self):
+        workflow = (VERSION.parents[2] / "workflows/wc_chocolatey_publish.yml").read_text()
+        for variable in ("release", "repo"):
+            query = re.search(rf"\${variable} = gh {variable} view .*?--json ([\w,]+)", workflow)
+            self.assertIsNotNone(query, variable)
+            used = set(re.findall(rf"\${variable}\.(\w+)", workflow))
+            self.assertEqual(used - set(query[1].split(",")), set(), variable)
 
 
 class AppReleaseTest(unittest.TestCase):

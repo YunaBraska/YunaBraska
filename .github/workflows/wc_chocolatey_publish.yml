@@ -77,7 +77,7 @@ jobs:
           $projectUrl = [Uri]$env:PROJECT_URL
           if (!$projectUrl.IsAbsoluteUri -or $projectUrl.Scheme -ne 'https') { throw 'project_url must be an absolute HTTPS URL.' }
 
-          $release = gh release view $env:PACKAGE_VERSION --repo $env:GITHUB_REPOSITORY --json name,tagName,isDraft,isPrerelease | ConvertFrom-Json
+          $release = gh release view $env:PACKAGE_VERSION --repo $env:GITHUB_REPOSITORY --json name,tagName,isDraft,isPrerelease,url | ConvertFrom-Json
           if ($release.isDraft -or $release.isPrerelease -or $release.name -cne $release.tagName -or $release.tagName -cne $env:PACKAGE_VERSION) {
             throw 'Chocolatey requires a published stable GitHub release matching the package version.'
           }

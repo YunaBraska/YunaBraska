@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/wc_app_plan.yml
       - .github/workflows/wc_app_delivery.yml
+      - .github/workflows/wc_chocolatey_publish.yml
       - .github/actions/apple-signing/**
       - .github/actions/cache-inputs/**
       - .github/workflows/wc_cpp_linux_build.yml
