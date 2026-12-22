@@ -11,6 +11,9 @@ on:
         description: Store bundle identifier.
         required: true
         type: string
+      qualified_run:
+        description: Run containing native Store archives for the exact checkout.
+        type: string
       build_number:
         description: Original release run ID for repeatable store deliveries.
         type: string
@@ -41,6 +44,7 @@ on:
         value: ${{ jobs.package.outputs.version }}
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -58,6 +62,14 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
+      - name: Download verified native Store inputs
+        if: inputs.qualified_run != ''
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_run }}
+          pattern: native-package-store-macos-*-${{ inputs.ref || github.sha }}
+          path: ${{ runner.temp }}/store-inputs
       - uses: $/.github/actions/apple-toolchain
 
       - id: version
@@ -108,6 +120,21 @@ jobs:
           keychain: ${{ steps.signing.outputs.keychain }}
           identity: ${{ steps.signing.outputs.installer_identity }}
 
+      - name: Record signed package size
+        if: inputs.qualified_run != ''
+        shell: sh
+        env:
+          PACKAGE: dist/app-store/${{ inputs.app_name }}.pkg
+        run: |
+          set -eu
+          bytes=$(/usr/bin/stat -f '%z' "$PACKAGE")
+          case "$bytes" in ''|*[!0-9]*) printf 'Invalid signed Store PKG measurement.\n' >&2; exit 1 ;; esac
+          [ "$bytes" -gt 0 ] || { printf 'Invalid signed Store PKG measurement.\n' >&2; exit 1; }
+          printf 'Signed Universal2 Store PKG bytes: %s\nAdvisory download target: 80000000\n' "$bytes" >> dist/app-store/size-evidence.txt
+          if [ "$bytes" -gt 80000000 ]; then
+            printf 'WARNING: package-size advisory: platform=macos architecture=universal2 metric=download measured_bytes=%s target_bytes=80000000\n' "$bytes" | tee -a dist/app-store/size-evidence.txt >&2
+          fi
+
       - name: "🧹 Clean Store Signing"
         if: always() && steps.signing.outputs.keychain != ''
         uses: $/.github/actions/apple-signing/cleanup
@@ -121,4 +148,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-          path: dist/app-store/${{ inputs.app_name }}.pkg
+          path: |
+            dist/app-store/${{ inputs.app_name }}.pkg
+            dist/app-store/size-evidence.txt
+            dist/app-store/native-build.txt

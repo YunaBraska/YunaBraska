@@ -65,9 +65,9 @@ Missing evidence keeps the current runner. The Intel build stays separate.
 
 Java releases have one versioning contract. Normal projects use the UTC date and
 NATS uses its declared upstream release. The shared Java workflow defaults to a
-snapshot. Only the standard `release.yml` passes `stable_release: true`. The
-synchronization removes the obsolete `semver_strategy: snapshot` caller setting,
-so an old workflow cannot preserve a conflicting version rule.
+snapshot. Only the standard `release.yml` requests stable delivery. Java callers
+use [the shared delivery workflow](JAVA_CI_CD.md#full-github--maven-release).
+Pin updates validate workflow inputs instead of rewriting permissions or release policy.
 
 The weekly release must find exactly one marked workflow. If a listed workflow
 cannot be read, that repository is skipped rather than guessing which one to run.

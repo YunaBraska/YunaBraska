@@ -6,6 +6,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - .github/workflows/wc_draft.yml
+      - .github/workflows/wc_java*.yml
+      - .github/workflows/wc_node_release.yml
+      - .github/workflows/wc_dotnet_build_common.yml
+      - .github/scripts/python/test/package_deliveryTest.py
       - .github/workflows/weekly-maintenance.yml
       - .github/workflows/weekly-releases.yml
       - .github/scripts/python/test/weekly_releaseTest.py
@@ -39,5 +43,6 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s .github/scripts/python/test -p workflow_baseTest.py -v
+      - run: python3 -m unittest discover -s .github/scripts/python/test -p package_deliveryTest.py -v
       - run: python3 -m unittest discover -s .github/scripts/python/test -p weekly_releaseTest.py -v
       - run: python3 -I -m unittest discover -s .github/scripts/python/test -p app_dependenciesTest.py -v

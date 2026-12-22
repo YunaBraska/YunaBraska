@@ -22,8 +22,8 @@ on:
       ios:
         description: Include the universal iPhone and iPad build.
         type: boolean
-      prebuilt:
-        description: Qualification already supplied signed Store packages for this run.
+      qualified_inputs:
+        description: Sign the native Store archives from the verified build instead of recompiling.
         type: boolean
       release_notes_file:
         type: string
@@ -46,7 +46,7 @@ jobs:
       version: ${{ inputs.version }}
       app_name: ${{ inputs.app_name }}
       bundle_id: ${{ inputs.bundle_id }}
-      prebuilt: ${{ inputs.prebuilt }}
+      qualified_inputs: ${{ inputs.qualified_inputs }}
     secrets: inherit
 
   release:

@@ -39,6 +39,35 @@ class IosAppStoreWorkflowTest(unittest.TestCase):
             self.assertIn(f"uses: ./.github/workflows/wc_{platform}_app_store.yml", store)
             self.assertIn(f"needs.{platform}.result == 'success'", store)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Requires macOS stat")
+    def test_signed_native_package_size_is_advisory_but_missing_or_empty_files_fail(self):
+        source = (ROOT / ".github/workflows/wc_macos_app_store.yml").read_text()
+        block = source.split("Record signed package size")[1].split("run: |")[1].split("\n      - ")[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "dist/app-store/Example.pkg"
+            package.parent.mkdir(parents=True)
+            for size in (None, 0, 80000001):
+                if size is not None:
+                    with package.open("wb") as file:
+                        file.truncate(size)
+                result = subprocess.run(["sh", "-ec", block], cwd=tmp, text=True, capture_output=True,
+                                        env={**os.environ, "PACKAGE": str(package)})
+                self.assertEqual(result.returncode == 0, bool(size), result.stderr)
+                if size:
+                    self.assertIn("measured_bytes=80000001 target_bytes=80000000", result.stderr)
+
+    def test_native_inputs_are_downloaded_from_the_qualified_run_before_signing(self):
+        for platform in ("macos", "ios"):
+            package = (ROOT / f".github/workflows/wc_{platform}_app_store.yml").read_text()
+            self.assertIn("run-id: ${{ inputs.qualified_run }}", package)
+            self.assertIn("native-package-store-" + platform + "-", package)
+            if platform == "ios":
+                self.assertIn("name: native-package-store-ios-arm64-", package)
+            self.assertLess(package.index("inputs.qualified_run"), package.index("id: signing"))
+        delivery = (ROOT / ".github/workflows/wc_apple_delivery.yml").read_text()
+        self.assertIn("needs.candidate.outputs.run || github.run_id", delivery)
+        self.assertNotIn("inputs.prebuilt ||", delivery)
+
     def setUp(self):
         self.workflow = (ROOT / ".github/workflows/wc_ios_app_store.yml").read_text(encoding="utf-8")
 

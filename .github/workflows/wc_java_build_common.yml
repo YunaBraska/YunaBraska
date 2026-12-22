@@ -116,14 +116,7 @@ jobs:
 
       - name: "📅 Read UTC Date"
         id: date_info
-        shell: sh
-        run: |
-          set -eu
-          date_version=$(date -u '+%Y.%m.%d' | sed -E 's/\.0+([0-9])/\.\1/g')
-          {
-            printf 'date_version=%s\n' "${date_version}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'date_version=%s\n' "${date_version}"
+        uses: $/.github/actions/app-version
 
       - name: "🏷️ Read Latest Tag"
         id: latest_tag
@@ -143,7 +136,7 @@ jobs:
         id: semver_info
         uses: YunaBraska/semver-info-action@180ebf79b3c81785c50cf1f198ee236fc5591504 # v3.0.4
         with:
-          semver-a: ${{ inputs.upstream_version || steps.date_info.outputs.date_version }}
+          semver-a: ${{ inputs.upstream_version || steps.date_info.outputs.version }}
           semver-b: ${{ inputs.upstream_version && steps.latest_tag.outputs.latest_tag || steps.latest_tag.outputs.date_tag }}
           fallBack-semver-a: 0.0.1
           fallBack-semver-b: 0.0.1
@@ -161,7 +154,7 @@ jobs:
             fi
             version="${{ steps.semver_info.outputs.clean_semver_a }}"
           else
-            version="${{ steps.date_info.outputs.date_version }}"
+            version="${{ steps.date_info.outputs.version }}"
           fi
 
           if [ "${dry_run}" = "true" ]; then
@@ -177,7 +170,7 @@ jobs:
             printf 'dry_run=%s\n' "${dry_run}"
             printf 'version=%s\n' "${version}"
           } >> "${GITHUB_OUTPUT}"
-          printf 'date_version=%s\n' "${{ steps.date_info.outputs.date_version }}"
+          printf 'date_version=%s\n' "${{ steps.date_info.outputs.version }}"
           printf 'date_tag=%s\n' "${{ steps.latest_tag.outputs.date_tag || 'none' }}"
           printf 'latest_tag=%s\n' "${{ steps.latest_tag.outputs.latest_tag || 'none' }}"
           printf 'dry_run=%s\n' "${dry_run}"
@@ -220,7 +213,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/test-downloads
-          key: test-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.date_info.outputs.date_version }}-${{ inputs.upstream_version }}-${{ inputs.download_cache_key }}
+          key: test-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.date_info.outputs.version }}-${{ inputs.upstream_version }}-${{ inputs.download_cache_key }}
 
       - name: "🧪 Build and Verify"
         shell: sh
@@ -241,7 +234,7 @@ jobs:
           name: build-workspace
           if-no-files-found: error
           include-hidden-files: true
-          retention-days: 1
+          retention-days: ${{ steps.version_info.outputs.dry_run == 'true' && 1 || 14 }}
           path: |
             .mvn
             mvnw

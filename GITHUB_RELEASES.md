@@ -55,8 +55,9 @@ gh workflow run distribution.yml --repo YunaBraska/SquadSpeak --ref main -f vers
 Apple retries use the latest stable version. They check the original publisher,
 tag SHA and main run, then look for an eligible build for that platform, version
 and exact commit. An unresolved upload stops that platform. For a missed upload,
-reuse the retained signed package when available. Prequalified packages must
-come from their original run. If they expired, do not substitute another build.
+reuse the retained signed package when available. For apps with native Store inputs,
+sign only the archives from the original run and exact commit. If they expired,
+stop instead of substituting another build.
 Use **Re-run failed jobs** for failures before publication, not a second release.
 
 ## Send an existing release to a store

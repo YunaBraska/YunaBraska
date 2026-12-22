@@ -150,4 +150,4 @@ jobs:
           name: release-assets-${{ matrix.name }}
           path: release-assets/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ endsWith(inputs.version, '-SNAPSHOT') && 1 || 14 }}

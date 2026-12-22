@@ -4,16 +4,14 @@ Reusable Java workflows use POSIX `sh`. External calls use a full commit SHA fro
 
 ```mermaid
 flowchart LR
-  A[Trigger] --> B[Build: resolve version]
-  B --> N[Native matrix: optional]
-  N --> D[Maven Central]
-  N --> E[GitHub Packages]
-  N --> H[Docker]
-  D --> F[GitHub release]
-  E --> F
-  H --> F
+  A[Build and test] --> B[Required native checks if enabled]
+  B -->|stable| F[GitHub release]
+  B -->|snapshot| D[Distribute packages]
+  F --> D
+  D --> C[Maven Central]
+  D --> E[GitHub Packages]
+  D --> H[Docker if enabled]
   F -.-> G[Tap updater]
-  G --> I[Homebrew PR]
 ```
 
 Build resolves one version, writes it only to its workspace POM, and tests it. With `dry_run: true`, it resolves `next_snapshot`. It never reads `project.version` to decide a release. Date versions use UTC.
@@ -87,77 +85,48 @@ Replace `<FULL_COMMIT_SHA>` below with one full immutable commit SHA from `YunaB
 
 ## Full GitHub + Maven release
 
-Omit any publisher the repository does not use.
+Use one job in `release.yml`. Keep the existing manual switches and weekly opt-in.
+Only enable `native` for projects that produce native binaries. For Docker projects,
+pass `docker: ${{ inputs.docker }}` and use the same value for `stable_release`
+so deselecting a publisher cannot create a partial stable release.
 
 ```yml
+# yuna-release: true
 on:
   workflow_dispatch:
     inputs:
-      maven_central:
-        description: Maven Central.
-        required: true
-        default: true
-        type: boolean
-      github_packages:
-        description: GitHub Packages.
-        required: true
-        default: true
-        type: boolean
-      force:
-        description: Force.
-        required: true
-        default: false
-        type: boolean
+      maven_central: {type: boolean, default: true}
+      github_packages: {type: boolean, default: true}
+      force: {type: boolean, default: false}
 
-# yuna-release: true
-name: 🏷️ CD · Release
-
+permissions: {}
 jobs:
-  release:
-    permissions:
-      contents: read
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_java_release.yml@<FULL_COMMIT_SHA>
+  delivery:
+    permissions: {actions: read, contents: write, deployments: write, packages: write}
+    uses: YunaBraska/YunaBraska/.github/workflows/wc_java_delivery.yml@<FULL_COMMIT_SHA>
     with:
-      force: ${{ inputs.force }}
       stable_release: true
-      dry_run: ${{ inputs.maven_central != true || inputs.github_packages != true }}
-
-  central:
-    needs: release
-    if: ${{ always() && !cancelled() && needs.release.result == 'success' }}
-    permissions:
-      actions: read
-      contents: read
-      deployments: write
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_java_publish_central.yml@<FULL_COMMIT_SHA>
+      force: ${{ inputs.force }}
+      maven_central: ${{ inputs.maven_central }}
+      github_packages: ${{ inputs.github_packages }}
     secrets:
       CENTRAL_USER: ${{ secrets.CENTRAL_USER }}
       CENTRAL_PASS: ${{ secrets.CENTRAL_PASS }}
       GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
       GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-
-  packages:
-    needs: release
-    if: ${{ always() && !cancelled() && needs.release.result == 'success' }}
-    permissions:
-      actions: read
-      contents: read
-      deployments: write
-      packages: write
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_java_publish_github_packages.yml@<FULL_COMMIT_SHA>
-
-  github:
-    needs: [release, central, packages]
-    if: ${{ always() && !cancelled() && needs.release.outputs.version != '' && !endsWith(needs.release.outputs.version, '-SNAPSHOT') && needs.release.result == 'success' && needs.central.result == 'success' && needs.packages.result == 'success' }}
-    permissions:
-      actions: read
-      contents: write
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_java_create_github_release.yml@<FULL_COMMIT_SHA>
-    with:
-      commit_sha: ${{ needs.release.outputs.commit_sha }}
-      version: ${{ needs.release.outputs.version }}
-
 ```
+
+On the default branch, GitHub gets the verified JARs and native assets before
+the registries run independently. A failed registry still makes the run red.
+Check the version in the affected registry before using **Re-run failed jobs**
+on that run. Do not start a second release or republish accepted coordinates.
+The stable build inputs are retained for 14 days. Maven publishers restore
+the workspace and still run the Maven deploy lifecycle with tests skipped.
+Docker consumes the verified Linux binaries directly.
+
+Snapshot callers use `wc_java_release.yml` without `stable_release` followed by
+`wc_java_publish.yml` only for a successful default-branch `-SNAPSHOT` build.
+Neither job can write Git contents. Only the Central publisher receives signing secrets.
 
 ## Homebrew tap
 
@@ -188,11 +157,13 @@ The shared Java publishers declare their exact Maven credential origins through 
 
 A date that is not newer than the latest canonical `YYYY.M.D` tag resolves `next_snapshot`; legacy timestamp tags do not participate in date versioning. An upstream repository is read directly from its latest stable GitHub release. Its optional `v` prefix is removed before comparison, tagging, and build resolution. NATS declares only `upstream_repository` and uses that stable version exactly. Its snapshot runs derive `next_snapshot` from the upstream/latest local SemVer base.
 
-Disabling an artifact publisher selects a dry run. Build resolves a snapshot; Central and GitHub Packages deploy that snapshot. Central snapshots use its dedicated Maven snapshot endpoint: Maven's successful upload is authoritative because snapshots have no stable deployment state and Central removes them after 90 days. Stable Central releases finish after Maven validates the deployment, then Central publishes asynchronously. An unchanged release or non-default branch also uses dry runs unless `force` is true. GitHub releases are real and created only for a new non-snapshot version. The tap daily workflow opens a `bot/maintenance-homebrew` PR for a new public release; weekly maintenance merges it when green.
+Disabling a required publisher selects a snapshot for the remaining targets.
+Only the default branch publishes. Force cannot replace an existing version.
+A successful Central deployment does not mean that indexing has finished.
 
 ## Snapshot contract
 
-Every repository follows one boundary: a snapshot is a build and package channel, never a public release channel. It has no Git tag, GitHub release, Homebrew update, Sparkle feed, or App Store package. Java's shared workflow defaults to a snapshot. Only `release.yml` passes `stable_release: true`; its `dry_run` input still turns a manual dry run into a snapshot. Java snapshots deploy their stable `*-SNAPSHOT` coordinate to Maven Central's snapshot endpoint and GitHub Packages; Maven metadata advances to the latest snapshot. Swift and .NET snapshots have no shared package registry, so they retain their build or native archives as one-day Actions artifacts. The [weekly release dispatcher](AUTOMATION.md#audit-boundary) checks for release-relevant changes after maintenance. Manual releases remain available.
+Every repository follows one boundary: a snapshot is a build and package channel, never a public release channel. It has no Git tag, GitHub release, Homebrew update or public store release. Java's shared workflow defaults to a snapshot. Only `release.yml` can request a stable version. Java snapshots deploy their stable `*-SNAPSHOT` coordinate to Maven Central's snapshot endpoint and GitHub Packages; Maven metadata advances to the latest snapshot. Swift and .NET snapshots have no shared package registry, so they retain their build or native archives as one-day Actions artifacts. The [weekly release dispatcher](AUTOMATION.md#audit-boundary) checks for release-relevant changes after maintenance. Manual releases remain available.
 
 A GitHub version with a hyphen is a pre-release.
 
@@ -253,7 +224,9 @@ jobs:
 | Workflow | Purpose |
 | --- | --- |
 | `wc_java_build_common.yml` | Resolve, build, test, and optionally upload `build-workspace`; always checks out submodules, reads GitHub Packages, and supports Playwright. |
-| `wc_java_release.yml` | Build and decide deploy versus dry run. Outputs `commit_sha`, `dry_run`, and `version`. |
+| `wc_java_delivery.yml` | Order the verified build, GitHub release and package distribution. |
+| `wc_java_publish.yml` | Send packages to the selected registries independently. |
+| `wc_java_release.yml` | Resolve the version and run required builds. Outputs `commit_sha`, `dry_run`, and `version`. |
 | `wc_java_publish_central.yml` | Deploy the build workspace to Maven Central. |
 | `wc_java_publish_github_packages.yml` | Deploy the build workspace to GitHub Packages. |
 | `wc_java_create_github_release.yml` | Create/update a GitHub release and upload build plus `release-assets-*` assets. |
@@ -269,7 +242,7 @@ Native projects add `native` after the resolved Java build. Maven Central and Gi
 
 | Asset | Runner | Build route | Decision |
 | --- | --- | --- | --- |
-| Linux AMD64 | `ubuntu-latest` | `Dockerfile_Native` | Standard Linux target. |
+| Linux AMD64 | `ubuntu-24.04` | `Dockerfile_Native` | Standard Linux target. |
 | Linux ARM64 | `ubuntu-24.04-arm` | `Dockerfile_Native` | Native ARM runner; avoids QEMU. |
 | macOS Intel | `macos-15-intel` | Maven `-Pnative` | Supports Intel Macs. |
 | macOS Apple Silicon | `macos-latest` | Maven `-Pnative` | Supports Apple Silicon Macs. |
@@ -278,20 +251,6 @@ Native projects add `native` after the resolved Java build. Maven Central and Gi
 The matrix has `fail-fast: false` so every platform reports its result. Linux still uses Buildx to run its project Dockerfile, but the target runner matches the image architecture and the workflow does not configure QEMU. Windows ARM64 is not enabled: its hosted runner remains preview and no current release needs that extra artifact.
 
 Shared workflows pin their Linux jobs to `ubuntu-24.04`, not `ubuntu-latest`. A hosted-image change must be an intentional, tested migration in the reusable workflow before it reaches every consumer.
-
-For native projects, `central`, `packages`, and `docker` all need both `release` and `native`. The Docker caller must also grant `actions: read`; it downloads the current run's Linux assets.
-
-```yml
-  docker:
-    needs: [release, native]
-    permissions:
-      actions: read
-      contents: read
-      packages: write
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_java_publish_docker.yml@<FULL_COMMIT_SHA>
-    with:
-      version: ${{ needs.release.outputs.version }}
-```
 
 Any workflow can add release files by uploading a `release-assets-*` artifact. A repository can also commit static files in `release-assets/`; the build workspace carries them to the GitHub release. No release input is needed.
 
@@ -303,6 +262,6 @@ with:
 
 ## Docker
 
-Docker projects add `docker` after `native`. `wc_java_publish_docker.yml` downloads exactly one Linux AMD64 and one Linux ARM64 asset from the current run, creates a minimal architecture-selected image, and pushes `ghcr.io/<owner>/<repository>:<version>`. It does not check out source, run `Dockerfile_Native`, compile a native image, or configure QEMU. Buildx only assembles the two-image manifest from the already-built binaries.
+Docker projects request native qualification and Docker distribution. `wc_java_publish_docker.yml` downloads exactly one Linux AMD64 and one Linux ARM64 asset from the current run, creates a minimal architecture-selected image, and pushes `ghcr.io/<owner>/<repository>:<version>`. It does not check out source, run `Dockerfile_Native`, compile a native image, or configure QEMU. Buildx only assembles the two-image manifest from the already-built binaries.
 
-This keeps Docker consistent with the GitHub release assets, removes the duplicate ARM64 compilation, and makes Docker publish independent of the Maven publishers once the native matrix succeeds. Versions with a hyphen—including snapshots—never move `latest`; a stable version also updates `latest`.
+This keeps Docker consistent with the GitHub release assets, removes the duplicate ARM64 compilation, and makes Docker publish independent of the Maven publishers after the GitHub release or a successful snapshot build. Versions with a hyphen—including snapshots—never move `latest`; a stable version also updates `latest`.

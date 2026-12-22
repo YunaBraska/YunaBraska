@@ -13,6 +13,9 @@ on:
         description: Resolved release version.
         value: ${{ jobs.build.outputs.version }}
     inputs:
+      native:
+        description: Require platform checks and their native assets.
+        type: boolean
       force:
         description: Publish unchanged source.
         required: false
@@ -45,18 +48,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  version:
+  plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
     outputs:
-      upstream_version: ${{ steps.resolve.outputs.upstream_version }}
+      upstream_version: ${{ steps.semver_info.outputs.clean_semver_a }}
+      dry_run: ${{ steps.release_info.outputs.dry_run }}
     steps:
       - name: "🧑‍💻 Checkout"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: "🏷️ Read Latest Tag"
         id: latest_tag
@@ -99,78 +104,37 @@ jobs:
           fallBack-semver-a: 0.0.1
           fallBack-semver-b: 0.0.1
 
-      - name: "🏷️ Resolve Version"
-        id: resolve
-        shell: sh
-        env:
-          UPSTREAM_REPOSITORY: ${{ inputs.upstream_repository }}
-          UPSTREAM_RAW_VERSION: ${{ steps.upstream_info.outputs.upstream_version }}
-          UPSTREAM_VERSION: ${{ steps.semver_info.outputs.clean_semver_a }}
-          UPSTREAM_VALID: ${{ steps.semver_info.outputs.is_valid_semver_a }}
-        run: |
-          set -eu
-          if [ -n "${UPSTREAM_REPOSITORY}" ]; then
-            if [ "${UPSTREAM_VALID}" != 'true' ]; then
-              printf 'Invalid upstream version: %s\n' "${UPSTREAM_RAW_VERSION}" >&2
-              exit 1
-            fi
-          fi
-          {
-            printf 'upstream_version=%s\n' "${UPSTREAM_VERSION}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'latest_tag=%s\n' "${{ steps.latest_tag.outputs.latest_tag || 'none' }}"
-          printf 'upstream_version=%s\n' "${UPSTREAM_VERSION:-none}"
-
-  mode:
-    needs:
-      - version
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      dry_run: ${{ steps.release_info.outputs.dry_run }}
-    steps:
-      - name: "🧑‍💻 Checkout"
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          fetch-depth: 0
-
       - name: "🏷️ Release Mode"
         id: release_info
         shell: sh
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          STABLE: ${{ inputs.stable_release && !inputs.dry_run }}
+          FORCE: ${{ inputs.force }}
+          LATEST_TAG: ${{ steps.latest_tag.outputs.latest_tag }}
+          UPSTREAM_VERSION: ${{ steps.semver_info.outputs.clean_semver_a }}
+          INVALID_UPSTREAM: ${{ inputs.upstream_repository != '' && steps.semver_info.outputs.is_valid_semver_a != 'true' }}
         run: |
           set -eu
+          [ "$INVALID_UPSTREAM" != true ] || { echo "Invalid upstream version" >&2; exit 1; }
           dry_run=true
-          if [ "${{ inputs.stable_release }}" = "true" ]; then
-            if [ "${{ inputs.force }}" = "true" ]; then
+          if [ "$STABLE" = true ] && [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
+            if [ -n "$UPSTREAM_VERSION" ]; then
+              existing=$(git tag --list "$UPSTREAM_VERSION" "v$UPSTREAM_VERSION")
+              if [ -z "$existing" ]; then
+                dry_run=false
+              fi
+            elif [ "$FORCE" = true ] || [ -z "$LATEST_TAG" ]; then
               dry_run=false
-            elif [ -n "${{ needs.version.outputs.upstream_version }}" ]; then
-              if ! git rev-parse -q --verify "refs/tags/${{ needs.version.outputs.upstream_version }}" >/dev/null; then
-                dry_run=false
-              fi
             else
-              latest_tag=$(git tag --merged HEAD --sort=-creatordate | awk '/^v?[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
-              if [ -z "${latest_tag}" ] || ! git diff --quiet "${latest_tag}"..HEAD -- pom.xml src; then
-                dry_run=false
-              fi
+              changes=$(git diff --name-only "$LATEST_TAG"..HEAD -- pom.xml src)
+              if [ -n "$changes" ]; then dry_run=false; fi
             fi
           fi
-
-          if [ "${{ inputs.dry_run }}" = "true" ] || [ "${GITHUB_REF}" != "refs/heads/${{ github.event.repository.default_branch }}" ]; then
-            dry_run=true
-          fi
-
-          {
-            printf 'dry_run=%s\n' "${dry_run}"
-          } >> "${GITHUB_OUTPUT}"
-          printf 'dry_run=%s\n' "${dry_run}"
-          printf 'upstream_version=%s\n' "${{ needs.version.outputs.upstream_version }}"
+          printf 'dry_run=%s\n' "$dry_run" >> "$GITHUB_OUTPUT"
 
   build:
-    needs:
-      - mode
-      - version
+    needs: plan
     permissions:
       contents: read
       packages: read
@@ -178,6 +142,15 @@ jobs:
     with:
       ref: ${{ github.sha }}
       download_cache_key: ${{ inputs.download_cache_key }}
-      upstream_version: ${{ needs.version.outputs.upstream_version }}
-      dry_run: ${{ needs.mode.outputs.dry_run == 'true' }}
+      upstream_version: ${{ needs.plan.outputs.upstream_version }}
+      dry_run: ${{ needs.plan.outputs.dry_run == 'true' }}
       upload_artifact: true
+
+  native:
+    needs: build
+    if: inputs.native
+    permissions: {contents: read}
+    uses: ./.github/workflows/wc_java_build_native.yml
+    with:
+      ref: ${{ needs.build.outputs.commit_sha }}
+      version: ${{ needs.build.outputs.version }}

@@ -125,7 +125,7 @@ if __name__ == "__main__":
         build, blockers = candidate(os.environ, os.environ["PLATFORM"], app_id(os.environ), snapshots | {run}, run)
         if blockers:
             raise SystemExit("\n".join(blockers))
-        source = "" if retry or build or os.environ.get("PREBUILT") == "true" else retained_package(os.environ, revision)
+        source = "" if retry or build else retained_package(os.environ, revision)
         print(f"revision={revision}\nrun={run}\nbuild={build}\nsource={source}")
     except HTTPError as error:
         service = "GitHub" if error.url.startswith("https://api.github.com/") else "App Store Connect"

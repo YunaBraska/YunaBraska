@@ -25,7 +25,7 @@ Dir.glob(File.join(app, "*.{yml,yaml}")).sort.each do |path|
     name = match[1]
     if %w[wc_app_delivery.yml wc_swift_release.yml].include?(name)
       inputs = spec.fetch("with")
-      product = [inputs["bundle_id"] || inputs.fetch("app_store_bundle_id"), inputs["ios"], inputs["prebuilt"]]
+      product = [inputs["bundle_id"] || inputs.fetch("app_store_bundle_id"), inputs["ios"], inputs["qualified_inputs"]]
       if inputs["mode"] == "distribution"
         trigger = caller["on"] || caller[true]
         destinations << product if trigger.dig("release", "types") == ["published"]

@@ -8,7 +8,7 @@ on:
       version: {type: string, required: true}
       app_name: {type: string, required: true}
       bundle_id: {type: string, required: true}
-      prebuilt: {type: boolean}
+      qualified_inputs: {type: boolean}
 
 concurrency:
   group: apple-${{ inputs.platform }}-${{ inputs.version }}
@@ -26,7 +26,7 @@ jobs:
       build: ${{ steps.lookup.outputs.build }}
       revision: ${{ steps.lookup.outputs.revision || github.sha }}
       run: ${{ steps.lookup.outputs.run }}
-      source: ${{ inputs.prebuilt && steps.lookup.outputs.run || steps.lookup.outputs.source }}
+      source: ${{ steps.lookup.outputs.source }}
     steps:
       - name: Validate the planned version and source
         uses: $/.github/actions/app-version
@@ -45,7 +45,6 @@ jobs:
         if: inputs.mode == 'distribution'
         env:
           CANDIDATE: ${{ steps.setup.outputs.candidate }}
-          PREBUILT: ${{ inputs.prebuilt }}
           PLATFORM: ${{ inputs.platform == 'ios' && 'IOS' || 'MAC_OS' }}
           BUNDLE_ID: ${{ inputs.bundle_id }}
           VERSION: ${{ inputs.version }}
@@ -57,7 +56,7 @@ jobs:
 
   macos:
     needs: candidate
-    if: inputs.platform == 'macos' && !inputs.prebuilt && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
+    if: inputs.platform == 'macos' && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
     uses: ./.github/workflows/wc_macos_app_store.yml
     with: &package
       app_name: ${{ inputs.app_name }}
@@ -65,11 +64,12 @@ jobs:
       version: ${{ inputs.version }}
       ref: ${{ needs.candidate.outputs.revision }}
       build_number: ${{ needs.candidate.outputs.run }}
+      qualified_run: ${{ inputs.qualified_inputs && (needs.candidate.outputs.run || format('{0}', github.run_id)) || '' }}
     secrets: inherit
 
   ios:
     needs: candidate
-    if: inputs.platform == 'ios' && !inputs.prebuilt && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
+    if: inputs.platform == 'ios' && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
     uses: ./.github/workflows/wc_ios_app_store.yml
     with: *package
     secrets: inherit
@@ -78,7 +78,7 @@ jobs:
     needs: [candidate, macos, ios]
     if: >-
       !cancelled() && needs.candidate.result == 'success' && needs.candidate.outputs.build == '' &&
-      (inputs.prebuilt || needs.candidate.outputs.source != '' || needs.macos.result == 'success' || needs.ios.result == 'success')
+      (needs.candidate.outputs.source != '' || needs.macos.result == 'success' || needs.ios.result == 'success')
     name: "🛍️ upload"
     runs-on: xcode-27
     timeout-minutes: 30
