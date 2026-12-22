@@ -41,24 +41,52 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: chocolatey-${{ inputs.package_id }}-${{ inputs.version }}
+  queue: max
+
 jobs:
   publish:
+    if: >-
+      (github.event_name == 'release' && github.event.action == 'published' &&
+       github.event.release.tag_name == inputs.version && !github.event.release.prerelease) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
       contents: read
+    env:
+      PACKAGE_ID: ${{ inputs.package_id }}
+      PACKAGE_VERSION: ${{ inputs.version }}
     steps:
-      - name: "🍫 Build, install and optionally publish Chocolatey package"
+      - name: Check the Community Repository before a retry
+        id: existing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PACKAGE_ID -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*$') { throw 'Invalid package ID.' }
+          $date = [DateTime]::ParseExact($env:PACKAGE_VERSION, 'yyyy.M.d', [CultureInfo]::InvariantCulture)
+          if ($date.ToString('yyyy.M.d', [CultureInfo]::InvariantCulture) -cne $env:PACKAGE_VERSION) { throw 'Expected a stable release date (YYYY.M.D).' }
+          $uri = "https://community.chocolatey.org/api/v2/Packages(Id='$env:PACKAGE_ID',Version='$env:PACKAGE_VERSION')"
+          $response = Invoke-WebRequest -Uri $uri -SkipHttpErrorCheck -TimeoutSec 30
+          if ($response.StatusCode -eq 404) {
+            'skip=false' >> $env:GITHUB_OUTPUT
+          } elseif ($response.StatusCode -eq 200) {
+            $entry = ([xml]$response.Content).entry.properties
+            if ($entry.ReleaseNotes -cne "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$env:PACKAGE_VERSION" -or
+                $entry.PackageStatus -notin 'Approved','Submitted') { throw 'Check package ownership and moderation before retrying.' }
+            'skip=true' >> $env:GITHUB_OUTPUT
+          } else { throw "Cannot verify Chocolatey status (HTTP $($response.StatusCode))." }
+
+      - name: "🍫 Build and install Chocolatey package"
+        if: steps.existing.outputs.skip == 'false'
         shell: pwsh
         env:
           ASSET_NAME: ${{ inputs.asset_name }}
-          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
           DISPLAY_NAME: ${{ inputs.display_name }}
           EXECUTABLE_PATH: ${{ inputs.executable_path }}
           GH_TOKEN: ${{ github.token }}
           LICENSE_EXPRESSION: ${{ inputs.license_expression }}
-          PACKAGE_ID: ${{ inputs.package_id }}
-          PACKAGE_VERSION: ${{ inputs.version }}
           PUBLISHER: ${{ inputs.publisher }}
           PROJECT_URL: ${{ inputs.project_url }}
         run: |
@@ -66,9 +94,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
 
-          if ($env:PACKAGE_ID -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*$') { throw 'package_id must be a Chocolatey-safe identifier.' }
-          $date = [DateTime]::ParseExact($env:PACKAGE_VERSION, 'yyyy.M.d', [CultureInfo]::InvariantCulture)
-          if ($date.ToString('yyyy.M.d', [CultureInfo]::InvariantCulture) -cne $env:PACKAGE_VERSION) { throw 'Expected a stable release date (YYYY.M.D).' }
           if ($env:ASSET_NAME -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$') { throw 'asset_name must name one ZIP file.' }
           if ($env:EXECUTABLE_PATH -notmatch '^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/ -]*\.exe$') { throw 'executable_path must be a safe path to an executable.' }
           if ($env:DISPLAY_NAME -notmatch '^[A-Za-z0-9][A-Za-z0-9 .-]{0,80}$') { throw 'display_name contains unsupported characters.' }
@@ -77,9 +102,13 @@ jobs:
           $projectUrl = [Uri]$env:PROJECT_URL
           if (!$projectUrl.IsAbsoluteUri -or $projectUrl.Scheme -ne 'https') { throw 'project_url must be an absolute HTTPS URL.' }
 
-          $release = gh release view $env:PACKAGE_VERSION --repo $env:GITHUB_REPOSITORY --json name,tagName,isDraft,isPrerelease,url | ConvertFrom-Json
+          $release = gh release view $env:PACKAGE_VERSION --repo $env:GITHUB_REPOSITORY --json name,tagName,isDraft,isPrerelease,url,author,targetCommitish | ConvertFrom-Json
           if ($release.isDraft -or $release.isPrerelease -or $release.name -cne $release.tagName -or $release.tagName -cne $env:PACKAGE_VERSION) {
             throw 'Chocolatey requires a published stable GitHub release matching the package version.'
+          }
+          if ($release.author.login -cne 'nanonative-release-publisher[bot]' -or $release.targetCommitish -cnotmatch '^[0-9a-f]{40}$' -or
+              (gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:PACKAGE_VERSION" --jq .object.sha) -cne $release.targetCommitish) {
+            throw 'The verified publisher and original release revision are required.'
           }
           $repo = gh repo view $env:GITHUB_REPOSITORY --json description,url | ConvertFrom-Json
           $description = ([string]$repo.description).Trim()
@@ -166,23 +195,27 @@ jobs:
           }
           $packages = @(Get-ChildItem -LiteralPath $output -Filter "$env:PACKAGE_ID.$env:PACKAGE_VERSION.nupkg" -File)
           if ($packages.Count -ne 1) { throw 'Chocolatey package creation did not produce exactly one archive.' }
-          $package = $packages[0]
 
           choco install $env:PACKAGE_ID --source $output --yes --no-progress --limit-output
           $installedExecutable = Join-Path (Join-Path (Join-Path $env:ChocolateyInstall "lib/$env:PACKAGE_ID") 'tools') $env:EXECUTABLE_PATH
           if (!(Test-Path -LiteralPath $installedExecutable -PathType Leaf)) { throw 'Chocolatey install did not provide the declared executable.' }
           choco uninstall $env:PACKAGE_ID --yes --no-progress --limit-output
 
-          if ($env:CHOCOLATEY_API_KEY) {
-            choco push $package.FullName --source 'https://push.chocolatey.org/' --api-key $env:CHOCOLATEY_API_KEY --no-progress --limit-output
-          } else {
-            Write-Host 'Chocolatey package verified. CHOCOLATEY_API_KEY is not configured, so it was not published.'
-          }
-
       - name: "📦 Retain Chocolatey package"
+        if: steps.existing.outputs.skip == 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: chocolatey-${{ inputs.package_id }}-${{ inputs.version }}
           path: ${{ runner.temp }}/chocolatey-${{ inputs.package_id }}/output/*.nupkg
           if-no-files-found: error
           retention-days: 14
+
+      - name: Push the tested package
+        if: steps.existing.outputs.skip == 'false'
+        shell: pwsh
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          if (!$env:CHOCOLATEY_API_KEY) { Write-Host 'Package verified without publishing.'; exit 0 }
+          $file = "$env:RUNNER_TEMP/chocolatey-$env:PACKAGE_ID/output/$env:PACKAGE_ID.$env:PACKAGE_VERSION.nupkg"
+          choco push $file --source 'https://push.chocolatey.org/' --api-key $env:CHOCOLATEY_API_KEY --no-progress --limit-output

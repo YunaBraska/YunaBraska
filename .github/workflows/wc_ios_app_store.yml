@@ -11,6 +11,9 @@ on:
         description: Registered iPhone and iPad Store identifier.
         required: true
         type: string
+      build_number:
+        description: Original release run ID for repeatable store deliveries.
+        type: string
       ref:
         description: Exact source revision.
         required: false
@@ -44,7 +47,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 210
     outputs:
-      build_number: ${{ steps.version.outputs.build_number }}
+      build_number: ${{ inputs.build_number || steps.version.outputs.build_number }}
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: "🧑‍💻 Checkout"
@@ -86,7 +89,7 @@ jobs:
           MACOS_SIGNING_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
           APP_STORE_BUILD: '1'
           APP_STORE_BUNDLE_ID: ${{ inputs.bundle_id }}
-          APP_STORE_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          APP_STORE_BUILD_NUMBER: ${{ inputs.build_number || steps.version.outputs.build_number }}
           APP_STORE_MARKETING_VERSION: ${{ steps.version.outputs.version }}
           APP_STORE_TEAM_ID: ${{ steps.signing.outputs.team_id }}
           IOS_APP_STORE_DISTRIBUTION_IDENTITY: ${{ steps.signing.outputs.identity }}
@@ -105,7 +108,7 @@ jobs:
         env:
           APP_NAME: ${{ inputs.app_name }}
           BUNDLE_ID: ${{ inputs.bundle_id }}
-          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          BUILD_NUMBER: ${{ inputs.build_number || steps.version.outputs.build_number }}
           VERSION: ${{ steps.version.outputs.version }}
           PROFILE_PATH: ${{ steps.signing.outputs.profile_path }}
           TEAM_ID: ${{ steps.signing.outputs.team_id }}
@@ -167,5 +170,5 @@ jobs:
           name: ios-app-store-package
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: 14
           path: dist/app-store/${{ inputs.app_name }}.ipa

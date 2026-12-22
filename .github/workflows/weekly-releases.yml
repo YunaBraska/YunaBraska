@@ -222,7 +222,7 @@ jobs:
                 continue
               fi
 
-              # Windows builds its MSIX after the GitHub release is visible.
+              # The independently verified MSIX may finish after the public downloads.
               if [ "${run%%:*}" = pending ]; then
                 if [ "$tap" = true ] || [ "$store" = true ]; then
                   echo "$repo $previous $id $tap $store" >> "$RUNNER_TEMP/next"

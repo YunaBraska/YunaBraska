@@ -16,30 +16,28 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class IosAppStoreWorkflowTest(unittest.TestCase):
-    def test_only_releases_look_up_both_platforms_even_with_prebuilt_packages(self):
+    def test_public_downloads_do_not_depend_on_any_store(self):
         workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
-        lookup = workflow.split("\n  candidate:\n")[1].split("\n  macos:\n")[0]
-        self.assertNotIn("prebuilt", lookup)
-        self.assertEqual([line.strip() for line in lookup.splitlines() if "if:" in line], [
-            "- if: inputs.mode == 'release'",
-            "if: inputs.mode == 'release'",
-        ])
-        self.assertIn("IOS: ${{ inputs.ios }}", lookup)
-
-    def test_preflight_has_no_upload_and_release_waits_for_each_platform(self):
-        workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
+        release = workflow.split("\n  release:\n")[1].split("\n\n  ")[0]
+        self.assertNotIn("needs:", release)
+        self.assertIn("inputs.mode == 'release'", release)
+        self.assertIn("github.event_name == 'workflow_dispatch'", release)
+        self.assertIn("github.event.repository.default_branch", release)
+        self.assertIn("name: app-release", release)
         self.assertNotRegex(workflow, r"(?m)^\s*contents: write")
-        self.assertNotIn("gh release", workflow)
-        release = workflow.split("\n  release:\n")[1]
-        self.assertIn("!cancelled() && inputs.mode == 'release' && needs.candidate.result == 'success'", release)
+
+    def test_apple_targets_are_isolated_and_preflight_never_uploads(self):
+        workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
+        apple = workflow.split("\n  apple:\n")[1].split("\n\n  ")[0]
+        self.assertIn("inputs.mode == 'snapshot' || inputs.mode == 'distribution'", apple)
+        self.assertIn("fail-fast: false", apple)
+        self.assertIn("platform: ${{ matrix.platform }}", apple)
+        store = (ROOT / ".github/workflows/wc_apple_delivery.yml").read_text()
+        self.assertIn("needs.candidate.result == 'success'", store)
+        self.assertIn("needs.candidate.outputs.build == ''", store)
         for platform in ("macos", "ios"):
-            self.assertIn(f"uses: ./.github/workflows/wc_{platform}_app_store.yml", workflow)
-            upload = workflow.split(f"\n  upload-{platform}:\n")[1].split("\n\n")[0]
-            self.assertIn("needs.candidate.result == 'success' && inputs.mode != 'preflight'", upload)
-            self.assertIn(f"needs.candidate.outputs.{platform} == '' && (inputs.prebuilt || needs.{platform}.result == 'success')", upload)
-            self.assertIn(f"needs.candidate.outputs.{platform} != '' || needs.upload-{platform}.result == 'success'", release)
-        self.assertIn("!inputs.ios || needs.candidate.outputs.ios", release)
-        self.assertEqual(workflow.count("uses: ./.github/workflows/wc_macos_app_store_upload.yml"), 2)
+            self.assertIn(f"uses: ./.github/workflows/wc_{platform}_app_store.yml", store)
+            self.assertIn(f"needs.{platform}.result == 'success'", store)
 
     def setUp(self):
         self.workflow = (ROOT / ".github/workflows/wc_ios_app_store.yml").read_text(encoding="utf-8")

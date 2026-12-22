@@ -1,0 +1,91 @@
+name: Apple delivery
+
+on:
+  workflow_call:
+    inputs:
+      platform: {type: string, required: true}
+      mode: {type: string, required: true}
+      version: {type: string, required: true}
+      app_name: {type: string, required: true}
+      bundle_id: {type: string, required: true}
+      prebuilt: {type: boolean}
+
+concurrency:
+  group: apple-${{ inputs.platform }}-${{ inputs.version }}
+  queue: max
+
+jobs:
+  candidate:
+    if: inputs.mode == 'snapshot' || inputs.mode == 'distribution'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      build: ${{ steps.lookup.outputs.build }}
+      revision: ${{ steps.lookup.outputs.revision || github.sha }}
+      run: ${{ steps.lookup.outputs.run }}
+      source: ${{ inputs.prebuilt && steps.lookup.outputs.run || steps.lookup.outputs.source }}
+    steps:
+      - name: Validate the planned version and source
+        uses: $/.github/actions/app-version
+        with:
+          version: ${{ inputs.version || 'invalid' }}
+      - if: inputs.mode == 'snapshot'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) exit 1 ;; esac
+      - if: inputs.mode == 'distribution'
+        id: setup
+        uses: $/.github/actions/store-candidate/setup
+      - id: lookup
+        if: inputs.mode == 'distribution'
+        env:
+          CANDIDATE: ${{ steps.setup.outputs.candidate }}
+          PREBUILT: ${{ inputs.prebuilt }}
+          PLATFORM: ${{ inputs.platform == 'ios' && 'IOS' || 'MAC_OS' }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: '"$STORE_PYTHON" -I "$CANDIDATE" >> "$GITHUB_OUTPUT"'
+
+  macos:
+    needs: candidate
+    if: inputs.platform == 'macos' && !inputs.prebuilt && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
+    uses: ./.github/workflows/wc_macos_app_store.yml
+    with: &package
+      app_name: ${{ inputs.app_name }}
+      bundle_id: ${{ inputs.bundle_id }}
+      version: ${{ inputs.version }}
+      ref: ${{ needs.candidate.outputs.revision }}
+      build_number: ${{ needs.candidate.outputs.run }}
+    secrets: inherit
+
+  ios:
+    needs: candidate
+    if: inputs.platform == 'ios' && !inputs.prebuilt && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
+    uses: ./.github/workflows/wc_ios_app_store.yml
+    with: *package
+    secrets: inherit
+
+  upload:
+    needs: [candidate, macos, ios]
+    if: >-
+      !cancelled() && needs.candidate.result == 'success' && needs.candidate.outputs.build == '' &&
+      (inputs.prebuilt || needs.candidate.outputs.source != '' || needs.macos.result == 'success' || needs.ios.result == 'success')
+    uses: ./.github/workflows/wc_macos_app_store_upload.yml
+    with:
+      app_name: ${{ inputs.app_name }}
+      artifact_name: ${{ inputs.platform == 'ios' && 'ios-app-store-package' || 'app-store-package' }}
+      artifact_extension: ${{ inputs.platform == 'ios' && 'ipa' || 'pkg' }}
+      source_run: ${{ needs.candidate.outputs.source }}
+      bundle_id: ${{ inputs.bundle_id }}
+      version: ${{ inputs.version }}
+      build_number: ${{ needs.candidate.outputs.run || github.run_id }}
+    secrets: inherit

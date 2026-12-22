@@ -23,15 +23,23 @@ class StoreCandidateTest(unittest.TestCase):
         self.key = ec.generate_private_key(ec.SECP256R1())
         self.env = dict(GITHUB_REPOSITORY="example/app", GITHUB_SHA="a" * 40,
                         GH_TOKEN="test", BUNDLE_ID="org.example.app",
-                        VERSION="2026.1.2", IOS="false", PLATFORM="MAC_OS", API_KEY="test", API_ISSUER="test",
+                        VERSION="2026.1.2", GITHUB_EVENT_NAME="release", GITHUB_REF="refs/tags/2026.1.2", PLATFORM="MAC_OS", API_KEY="test", API_ISSUER="test",
                         API_PRIVATE_KEY=self.key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode())
         self.run_info = dict(id=73, event="push", head_sha=self.env["GITHUB_SHA"], head_branch="main",
                              conclusion="success", path=".github/workflows/build-merge.yml",
                              referenced_workflows=[{"path": "YunaBraska/YunaBraska/.github/workflows/wc_app_delivery.yml@" + "b" * 40}])
+        self.release = dict(tag_name="2026.1.2", name="2026.1.2", target_commitish="a"*40, draft=False,
+                            prerelease=False, author={"login": "nanonative-release-publisher[bot]"},
+                            published_at="2026-01-02T03:04:05Z")
+        self.publisher = dict(self.run_info, path=".github/workflows/release.yml", event="workflow_dispatch", id=81)
+        self.job = dict(name="delivery / release", started_at="2026-01-02T03:04:00Z",
+                        completed_at="2026-01-02T03:04:08Z", conclusion="success")
         self.build = dict(version="73", processingState="VALID", buildAudienceType="APP_STORE_ELIGIBLE",
                           expired=False, usesNonExemptEncryption=False)
         self.requests = []
         self.runs = [self.run_info]
+        self.deliveries = []
+        self.artifacts = []
         self.mac_builds = [{"id": "123", "attributes": self.build}]
         self.mobile_builds = []
 
@@ -42,9 +50,15 @@ class StoreCandidateTest(unittest.TestCase):
         self.requests.append(url.path)
         if url.hostname == "api.github.com":
             self.assertEqual(req.get_header("Authorization"), "Bearer test")
-            self.assertEqual(params["head_sha"], [self.env["GITHUB_SHA"]])
-            self.assertEqual(url.path, "/repos/example/app/actions/workflows/build-merge.yml/runs")
-            data = {"workflow_runs": self.runs}
+            resource = url.path.removeprefix("/repos/example/app/")
+            if resource.startswith("actions/workflows/") or resource == "actions/runs":
+                self.assertEqual(params["head_sha"], ["a" * 40])
+            data = {"releases/latest": self.release, "git/ref/tags/2026.1.2": {"object": {"sha": "a"*40}},
+                    "actions/workflows/release.yml/runs": {"workflow_runs": [self.publisher]},
+                    "actions/runs": {"workflow_runs": self.deliveries},
+                    "actions/runs/82/artifacts": {"artifacts": self.artifacts},
+                    "actions/runs/81/jobs": {"jobs": [self.job]},
+                    "actions/workflows/build-merge.yml/runs": {"workflow_runs": self.runs}}[resource]
         else:
             self.assertEqual(url.hostname, "api.appstoreconnect.apple.com")
             token = req.get_header("Authorization").removeprefix("Bearer ")
@@ -55,11 +69,11 @@ class StoreCandidateTest(unittest.TestCase):
                 data = {"data": [{"id": "42", "attributes": {"bundleId": "org.example.app"}}]}
             else:
                 self.assertEqual(url.path, "/v1/builds")
-                platform = "MAC_OS" if self.requests.count(url.path) == 1 else "IOS"
+                platform = self.env["PLATFORM"]
                 for field, value in (("app", "42"), ("preReleaseVersion.platform", platform),
                                      ("preReleaseVersion.version", self.env["VERSION"])):
                     self.assertEqual(params[f"filter[{field}]"], [value])
-                self.assertCountEqual(params["filter[version]"][0].split(","), [str(run["id"]) for run in self.runs])
+                self.assertIn("81", params["filter[version]"][0].split(","))
                 data = {"data": self.mac_builds if platform == "MAC_OS" else self.mobile_builds}
         return BytesIO(json.dumps(data).encode())
 
@@ -68,10 +82,13 @@ class StoreCandidateTest(unittest.TestCase):
         self.output = StringIO()
         with patch.dict(os.environ, self.env, clear=True), patch("urllib.request.urlopen", self.request), redirect_stdout(self.output):
             runpy.run_path(str(SCRIPT), run_name="__main__")
-        return self.output.getvalue().strip()
+        result = dict(line.split("=", 1) for line in self.output.getvalue().splitlines())
+        self.assertEqual(result["revision"], "a" * 40)
+        self.assertEqual(result["run"], "81")
+        return result["build"]
 
     def test_exact_snapshot_can_be_reused(self):
-        self.assertEqual(self.resolve(), "macos=73")
+        self.assertEqual(self.resolve(), "73")
 
     def review(self, submit="false", items=1, ready=True):
         self.env.update(SUBMIT=submit, EXPECTED_BUILD="73")
@@ -119,49 +136,91 @@ class StoreCandidateTest(unittest.TestCase):
                 self.review("true")
         self.assertNotIn("PATCH", self.requests)
 
-    def test_one_snapshot_lookup_but_independent_mac_and_mobile_candidates(self):
-        self.env["IOS"] = "true"
-        self.assertEqual(self.resolve(), "macos=73\nios=")
-        self.assertEqual(self.requests, ["/repos/example/app/actions/workflows/build-merge.yml/runs",
-                                         "/v1/apps", "/v1/builds", "/v1/builds"])
-        self.mobile_builds = [{"id": "456", "attributes": dict(self.build)}]
-        self.assertEqual(self.resolve(), "macos=73\nios=73")
+    def test_manual_retry_uses_the_published_commit_and_reuses_the_original_upload(self):
+        self.env.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main", GITHUB_SHA="b"*40)
+        self.build["version"] = "81"
+        self.assertEqual(self.resolve(), "81")
 
-    def test_report_all_blocked_platforms_before_any_output(self):
-        self.env["IOS"] = "true"
+    def test_one_blocked_platform_does_not_block_the_other(self):
         self.mobile_builds = [{"id": "456", "attributes": dict(self.build, processingState="PROCESSING")}]
-        for answer in (False, None):
-            with self.subTest(mac_export_answer=answer), patch.dict(self.build, usesNonExemptEncryption=answer):
-                with self.assertRaisesRegex(SystemExit, "IOS build 73 is still processing") as error:
-                    self.resolve()
-                self.assertEqual("MAC_OS build 73 needs an export compliance answer" in str(error.exception), answer is None)
-                self.assertEqual(self.output.getvalue(), "")
+        self.assertEqual(self.resolve(), "73")
+        self.env["PLATFORM"] = "IOS"
+        with self.assertRaisesRegex(SystemExit, "IOS build 73 is still processing"):
+            self.resolve()
 
-    def test_a_different_release_date_needs_a_new_package(self):
-        self.env["VERSION"] = "2026.1.3"
+    def test_reject_untrusted_release_before_contacting_apple(self):
+        for record, change in [(self.release, dict(prerelease=True)), (self.release, dict(target_commitish="d"*40)),
+                               (self.release, dict(author={"login": "unknown"})), (self.publisher, dict(head_branch="dev")),
+                               (self.job, dict(name="preflight")), (self.job, dict(conclusion="failure")),
+                               (self.env, dict(GITHUB_REF="refs/heads/dev")), (self.env, dict(GITHUB_SHA="f"*40))]:
+            with self.subTest(change=change), patch.dict(record, change), self.assertRaises(SystemExit):
+                self.resolve()
+            self.assertNotIn("/v1/apps", self.requests)
+
+    def test_retry_reuses_only_an_exact_retained_package_from_the_published_tag(self):
+        self.env.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main", GITHUB_SHA="b"*40)
         self.mac_builds.clear()
-        self.assertEqual(self.resolve(), "macos=")
+        source = dict(self.run_info, path=".github/workflows/distribution.yml", event="release",
+                      head_branch="2026.1.2", id=82, conclusion="failure")
+        package = dict(name="app-store-package", expired=False, size_in_bytes=100)
+        self.deliveries = [source]
+        self.artifacts = [package]
+        for record, change in [(source, dict(head_sha="c"*40)), (source, dict(event="pull_request")),
+                               (source, dict(head_branch="other")), (package, dict(expired=True)),
+                               (package, dict(name="ios-app-store-package")), (package, dict(size_in_bytes=0))]:
+            with self.subTest(change=change), patch.dict(record, change):
+                self.resolve()
+                self.assertNotIn("source=82", self.output.getvalue())
+        self.resolve()
+        self.assertIn("source=82", self.output.getvalue())
+
+    def test_a_retried_upload_checks_its_own_number_even_without_a_release(self):
+        self.env.update(RECHECK_BUILD="81", GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main")
+        self.build["version"] = "81"
+        self.assertEqual(self.resolve(), "81")
+        self.assertEqual(self.requests, ["/v1/apps", "/v1/builds"])
+        self.build["processingState"] = "PROCESSING"
+        with self.assertRaisesRegex(SystemExit, "still processing"):
+            self.resolve()
+
+    def test_event_during_publication_can_read_the_live_release(self):
+        self.job.update(status="in_progress", conclusion=None, completed_at=None)
+        self.assertEqual(self.resolve(), "73")
+
+    def test_never_try_to_replace_an_unusable_existing_release_build(self):
+        for change in (dict(processingState="INVALID"), dict(expired=True), dict(buildAudienceType="INTERNAL_ONLY")):
+            with self.subTest(change=change), patch.dict(self.build, version="81", **change):
+                with self.assertRaisesRegex(SystemExit, "already exists"):
+                    self.resolve()
+
+    def test_an_unpinned_workflow_does_not_authorize_an_upload(self):
+        self.publisher["referenced_workflows"] = [{"path": "YunaBraska/YunaBraska/.github/workflows/wc_app_delivery.yml@main"}]
+        with self.assertRaises(SystemExit):
+            self.resolve()
+
+    def test_no_build_for_this_version_requires_a_package(self):
+        self.mac_builds.clear()
+        self.assertEqual(self.resolve(), "")
 
     def test_another_snapshot_does_not_block_a_usable_build_on_the_same_platform(self):
         self.runs.append(dict(self.run_info, id=100))
         newer = dict(self.build, version="100", usesNonExemptEncryption=None)
         self.mac_builds.insert(0, {"id": "124", "attributes": newer})
-        self.assertEqual(self.resolve(), "macos=73")
+        self.assertEqual(self.resolve(), "73")
         newer["usesNonExemptEncryption"] = False
-        self.assertEqual(self.resolve(), "macos=100")
+        self.assertEqual(self.resolve(), "100")
 
     def test_unknown_source_is_never_an_apple_candidate(self):
         for change in (dict(head_sha="c" * 40), dict(head_branch="dev"), dict(conclusion="failure"),
                        dict(event="pull_request"), dict(referenced_workflows=[])):
             with self.subTest(change=change), patch.dict(self.run_info, change):
-                self.assertEqual(self.resolve(), "macos=")
-        self.assertNotIn("/v1/apps", self.requests)
+                self.assertEqual(self.resolve(), "")
 
     def test_only_the_valid_store_build_matches(self):
         for change in (dict(expired=True), dict(version="74"), dict(buildAudienceType="INTERNAL_ONLY"),
                        dict(processingState="INVALID"), dict(processingState="FAILED")):
             with self.subTest(change=change), patch.dict(self.build, change):
-                self.assertEqual(self.resolve(), "macos=")
+                self.assertEqual(self.resolve(), "")
 
     def test_unresolved_processing_or_compliance_does_not_trigger_a_duplicate(self):
         for change, reason in ((dict(processingState="PROCESSING"), "is still processing"),

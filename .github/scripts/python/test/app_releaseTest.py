@@ -2,7 +2,9 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import textwrap
 import sys
 import tempfile
 import unittest
@@ -11,6 +13,32 @@ VERSION = Path(__file__).resolve().parents[3] / "actions/app-version/version.py"
 
 
 class ChocolateyMetadataTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell required for the Chocolatey check")
+    def test_only_a_confirmed_absence_permits_chocolatey_publication(self):
+        workflow = (VERSION.parents[2] / "workflows/wc_chocolatey_publish.yml").read_text()
+        script = workflow.split("id: existing\n", 1)[1].split("run: |\n", 1)[1].split("\n      - ", 1)[0]
+        for code, status, link, expected in [(404, "", "", "false"), (503, "", "", None),
+                                             (200, "Approved", "demo", "true"), (200, "Submitted", "demo", "true"),
+                                             (200, "Rejected", "demo", None), (200, "Approved", "other", None)]:
+            with self.subTest(code=code, status=status, link=link), tempfile.TemporaryDirectory() as root:
+                output = Path(root) / "output"
+                env = dict(PATH=os.environ["PATH"], GITHUB_REPOSITORY="owner/demo", PACKAGE_ID="demo",
+                           PACKAGE_VERSION="2026.1.1", GITHUB_OUTPUT=str(output))
+                fixture = f"""function Invoke-WebRequest {{
+                    @{{StatusCode={code}; Content='<entry><properties><PackageStatus>{status}</PackageStatus>
+                    <ReleaseNotes>https://github.com/owner/{link}/releases/tag/2026.1.1</ReleaseNotes>
+                    </properties></entry>'}}
+                }}
+                """
+                result = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                                         fixture + textwrap.dedent(script)], env=env, capture_output=True, timeout=15)
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text().strip(), "skip=" + expected)
+
     def test_publisher_requests_every_github_field_it_reads(self):
         workflow = (VERSION.parents[2] / "workflows/wc_chocolatey_publish.yml").read_text()
         for variable in ("release", "repo"):

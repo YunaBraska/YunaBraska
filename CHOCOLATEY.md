@@ -24,8 +24,7 @@ version.
 
 Create one `CHOCOLATEY_API_KEY` organisation secret and scope it only to the
 Windows products that publish packages. The publisher still creates and tests
-the `.nupkg` when the secret is absent. It then reports `published=false`
-instead of contacting Chocolatey.
+the `.nupkg` when the secret is absent. It checks the public catalog but skips the push.
 
 The Community Repository moderates new packages. A successful push means the
 package was submitted. Add a Chocolatey install link to the product page only
@@ -42,21 +41,24 @@ against the same stable Windows ZIP. Never replace an approved version.
 The public publisher defaults to `NanoNative`. Set `publisher` only if the
 package should display a different public name.
 
-Call this after the job that creates the public GitHub release:
+Call this from the app's [distribution workflow](GITHUB_RELEASES.md#retry-one-destination).
+Only a stable tag matching the protected publisher's commit can supply new binaries.
+An approved or submitted version linked to that release is skipped. Resolve ambiguous
+responses and moderation failures before retrying.
 
 ```yaml
   chocolatey:
-    needs: release
     uses: YunaBraska/YunaBraska/.github/workflows/wc_chocolatey_publish.yml@<FULL_COMMIT_SHA>
     with:
       package_id: example
       display_name: Example
-      version: ${{ needs.version.outputs.version }}
+      version: ${{ github.event.release.tag_name || inputs.version }}
       asset_name: example-windows-x64.zip
       executable_path: bin/example.exe
       project_url: https://example.org/
       license_expression: MIT
-    secrets: inherit
+    secrets:
+      CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
 ```
 
 The exact release asset and executable path remain product facts. The common

@@ -7,11 +7,14 @@ action = %r{\A#{Regexp.escape(prefix)}(actions/[\w./-]+)@#{Regexp.escape(revisio
 workflow_call = %r{\A#{Regexp.escape(prefix)}workflows/([\w.-]+\.ya?ml)@#{Regexp.escape(revision)}\z}
 actions = Dir.glob("actions/**/action.{yml,yaml}", base: File.dirname(shared)).map { |file| File.dirname(file) }
 contracts = {}
+products = []
+destinations = []
 Dir.glob(File.join(app, "*.{yml,yaml}")).sort.each do |path|
   next if File.symlink?(path)
   source = File.read(path)
   next unless source.include?(prefix)
-  YAML.safe_load(source, aliases: true).fetch("jobs").each do |job, spec|
+  caller = YAML.safe_load(source, aliases: true)
+  caller.fetch("jobs").each do |job, spec|
     spec.fetch("steps", []).each do |step|
       use = action.match(step["uses"].to_s)
       next if !use || actions.include?(use[1])
@@ -20,6 +23,16 @@ Dir.glob(File.join(app, "*.{yml,yaml}")).sort.each do |path|
     match = workflow_call.match(spec["uses"].to_s)
     next unless match
     name = match[1]
+    if %w[wc_app_delivery.yml wc_swift_release.yml].include?(name)
+      inputs = spec.fetch("with")
+      product = [inputs["bundle_id"] || inputs.fetch("app_store_bundle_id"), inputs["ios"], inputs["prebuilt"]]
+      if inputs["mode"] == "distribution"
+        trigger = caller["on"] || caller[true]
+        destinations << product if trigger.dig("release", "types") == ["published"]
+      elsif inputs["mode"] != "snapshot"
+        products << product
+      end
+    end
     contract = contracts[name] ||= begin
       workflow = YAML.safe_load(File.read(File.join(shared, name)), aliases: true)
       # Psych also reads an unquoted YAML 1.1 'on' as true.
@@ -36,3 +49,4 @@ Dir.glob(File.join(app, "*.{yml,yaml}")).sort.each do |path|
     end
   end
 end
+abort "Migrate release and distribution together: missing matching release.published workflow" unless (products - destinations).empty?

@@ -7,6 +7,12 @@ on:
         description: App bundle name.
         required: true
         type: string
+      bundle_id: {type: string, required: true}
+      version: {type: string, required: true}
+      build_number: {type: string, required: true}
+      source_run:
+        description: Qualified main release run for a retained signed package.
+        type: string
       artifact_name:
         description: Artifact containing exactly one Store upload file.
         required: false
@@ -34,12 +40,15 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: $/.github/actions/apple-toolchain
       - name: "📥 Download Store Upload"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
+          github-token: ${{ inputs.source_run && github.token || '' }}
+          run-id: ${{ inputs.source_run || github.run_id }}
           name: ${{ inputs.artifact_name }}
           path: app-store-package
 
@@ -68,7 +77,25 @@ jobs:
         with:
           package: ${{ steps.package.outputs.path }}
 
+      - if: github.run_attempt != '1'
+        id: setup
+        uses: $/.github/actions/store-candidate/setup
+      - name: Recheck Apple when GitHub retries an interrupted upload
+        if: github.run_attempt != '1'
+        id: retry
+        env:
+          CANDIDATE: ${{ steps.setup.outputs.candidate }}
+          RECHECK_BUILD: ${{ inputs.build_number }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+          VERSION: ${{ inputs.version }}
+          PLATFORM: ${{ inputs.artifact_extension == 'ipa' && 'IOS' || 'MAC_OS' }}
+          API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: '"$STORE_PYTHON" -I "$CANDIDATE" >> "$GITHUB_OUTPUT"'
+
       - name: "🔎 Validate and Upload"
+        if: steps.retry.outputs.build == ''
         shell: sh
         env:
           PACKAGE: ${{ steps.package.outputs.path }}
