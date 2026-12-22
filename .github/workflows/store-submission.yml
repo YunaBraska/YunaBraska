@@ -67,13 +67,14 @@ jobs:
             identity=$(product_file .github/workflows/windows-store.yml | awk '$1 == "identity:" {print $2}')
             [[ "$product" =~ ^[A-Z0-9]{12}$ && "$identity" =~ ^[A-Za-z0-9.-]+$ ]]
             name="microsoft-store-msix-$VERSION-x64"
-            runs=$(gh api "$repo/actions/workflows/release.yml/runs?branch=main&event=workflow_dispatch&status=success&head_sha=$sha" --jq '.workflow_runs | map(.id)')
+            runs=$(gh api "$repo/actions/workflows/release.yml/runs?branch=main&event=workflow_dispatch&status=completed&head_sha=$sha&per_page=100" --jq '.workflow_runs | map(select(.conclusion == "success" or .conclusion == "failure") | .id)')
             id=$(gh api "$repo/actions/artifacts?name=$name" | jq -er --argjson runs "$runs" --arg sha "$sha" '
               [.artifacts[] | select(.expired == false and .workflow_run.head_sha == $sha)
                | select(.workflow_run.id as $id | $runs | index($id))]
               | if length == 1 then .[0] | [.id, .workflow_run.id] | @tsv else error("Expected one unexpired stable MSIX artifact") end')
             read -r artifact run <<< "$id"
-            gh api "$repo/actions/runs/$run/jobs?per_page=100" | jq -e 'any(.jobs[]; (.name | endswith(" / release")) and .conclusion == "success")'
+            gh api "$repo/actions/runs/$run/jobs?per_page=100" | jq -e '[.jobs[] | select(.conclusion == "success") | .name] |
+                  any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))'
             printf 'artifact=%s\nrun=%s\nproduct=%s\nidentity=%s\n' "$artifact" "$run" "$product" "$identity" >> "$GITHUB_OUTPUT"
           else
             bundle=$(product_file docs/app-store/metadata.md | awk -F'`' '/^\| Bundle ID \| / {print $2}')

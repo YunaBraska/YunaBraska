@@ -55,8 +55,8 @@ Do not retry after an ambiguous response until the store status is known.
   `APPLE_REVIEW_ISSUER_ID` and `APPLE_REVIEW_KEY` (raw private key) for a
   [team key allowed to submit](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-app/).
   Keep the existing developer upload key separate.
-- **Microsoft:** The workflow selects the retained MSIX from the successful
-  stable release on the tag commit, then checks the identity, version and
+- **Microsoft:** The workflow selects the retained MSIX from a main release run
+  with successful publication and MSIX jobs on the tag commit, then checks the identity, version and
   architecture. Preview needs no Partner Center credentials. For an existing
   live product with no pending draft, configure the [Partner Center application](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
   and `AZURE_AD_TENANT_ID`, `SELLER_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,

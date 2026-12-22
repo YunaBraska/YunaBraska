@@ -57,7 +57,8 @@ case "$*" in
   *actions/workflows/release.yml/dispatches*) echo 42 ;;
   *actions/runs/42/jobs*)
     jq -n --arg name "${JOB:-delivery / delivery / release}" --arg conclusion "${PUBLISHED:-success}" \
-      '{jobs: [{name: $name, conclusion: $conclusion}]}' | jq -r "$4" ;;
+      --arg msix "${MSIX:-success}" '{jobs: [{name: $name, conclusion: $conclusion},
+      {name: "Windows / Package and start installed MSIX", conclusion: $msix}]}' | jq -r "$4" ;;
   *actions/runs/42*)
     if [ "$WAIT" = yes ] && [ ! -f waited ]; then touch waited; echo pending:abc
     else echo "${STATE:-success}:abc"; fi ;;
@@ -144,9 +145,16 @@ esac
         self.assertEqual(calls.count("workflow run store-submission.yml"), 2)
         self.assertEqual(calls.count("workflow run update.yml"), 1)
 
+    def test_an_unrelated_failed_channel_does_not_block_a_verified_msix(self):
+        self.tap()
+        result = self.step("notify", STATE="failure", TAG="2026.12.15",
+                           RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42]]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls.read_text().count("workflow run store-submission.yml"), 1)
+
     def test_store_skips_failed_unpublished_unrelated_unchanged_and_replayed_runs(self):
         self.tap()
-        for overrides in [{"STATE": "failure"}, {"STATE": "cancelled"}, {"PUBLISHED": "skipped"},
+        for overrides in [{"MSIX": "failure"}, {"MSIX": "skipped"}, {"STATE": "cancelled"}, {"PUBLISHED": "skipped"},
                           {"JOB": "delivery / verify / Linux · release"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
                           {"TAG": "2026.12.8"}, {"GITHUB_RUN_ATTEMPT": "2"}, {"COMMIT": "another"}]:
             with self.subTest(overrides=overrides):
