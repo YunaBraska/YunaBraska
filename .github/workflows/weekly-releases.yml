@@ -262,3 +262,108 @@ jobs:
             if [ -s "$RUNNER_TEMP/pending" ]; then sleep 60; fi
           done
           exit "$failed"
+
+  scoop:
+    needs: [release, distribute]
+    if: ${{ !cancelled() && contains(needs.release.outputs.runs, '"windows"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      GH_REPO: YunaBraska/scoop-bucket
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: ${{ env.GH_REPO }}
+          ref: main
+          persist-credentials: false
+      - id: scoop
+        name: Resolve declared Windows archives from stable releases
+        shell: sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: ${{ needs.release.outputs.runs }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, re, subprocess
+          from datetime import date
+          from pathlib import Path
+
+          def version(tag):
+              value = date(*map(int, tag.split(".")))
+              if tag != f"{value.year}.{value.month}.{value.day}":
+                  raise ValueError(f"Invalid release date: {tag}")
+              return value
+
+          targets = {repo for repo, _, _, kind in json.loads(os.environ["RUNS"]) if kind == "windows"}
+          for path in sorted(Path("bucket").glob("*.json")):
+              package = json.loads(path.read_text())
+              source = package["checkver"]["github"]
+              repo = source.removeprefix("https://github.com/")
+              if repo not in targets:
+                  continue
+              release = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/releases/latest"]))
+              old, tag = package["version"], release["tag_name"]
+              entry = package["architecture"]["64bit"]
+              template = package["autoupdate"]["architecture"]["64bit"]["url"]
+              if not template.startswith(source + "/releases/download/$version/") or entry["url"] != template.replace("$version", old):
+                  raise ValueError(f"{path}: inconsistent archive template")
+              url = template.replace("$version", tag)
+              digest, = (a["digest"] for a in release["assets"] if a["browser_download_url"] == url and a["state"] == "uploaded")
+              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                  raise ValueError(f"{path}: missing SHA256 for {url}")
+              if old == tag and digest == "sha256:" + entry["hash"]:
+                  continue
+              if version(tag) <= version(old) or release["author"]["login"] != "nanonative-release-publisher[bot]":
+                  raise ValueError(f"{path}: unexpected release {tag} or changed archive")
+              package["version"] = tag
+              entry.update(url=url, hash=digest[7:])
+              path.write_text(json.dumps(package, indent=4, ensure_ascii=False) + "\n")
+          PY
+      - id: submit_scoop
+        name: Merge only the exact bucket revision installed and tested on Windows
+        shell: sh
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          set -eu
+          git diff --check
+          if git diff --quiet -- bucket; then exit 0; fi
+          base=$(git rev-parse HEAD)
+          git add -- bucket
+          tree=$(git write-tree)
+          branch="bot/scoop-$tree"
+          title='chore: update Scoop packages from stable releases'
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            git fetch --depth=2 origin "$branch"
+            test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree"
+            test "$(git show -s --format=%P FETCH_HEAD)" = "$base"
+            head=$(git rev-parse FETCH_HEAD)
+          else
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$title"
+            head=$(git rev-parse HEAD)
+            git -c 'credential.https://github.com.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+          fi
+          pr=$(gh pr list --base main --head "$branch" --json number,isCrossRepository --jq 'map(select(.isCrossRepository == false))[0].number')
+          if [ -z "$pr" ]; then
+            pr=$(gh pr create --draft --head "$branch" --base main --title "$title" --body 'Verify the pinned downloads by installing, starting and removing the apps on Windows.')
+          fi
+          echo "Checking $pr at $head"
+          while :; do
+            state=$(gh pr view "$pr" --json baseRefOid,headRefOid,isCrossRepository,state,isDraft,mergeStateStatus,statusCheckRollup)
+            echo "$state" | jq -e --arg head "$head" --arg base "$base" '
+              .state == "OPEN" and .isCrossRepository == false and .headRefOid == $head and .baseRefOid == $base and
+              all(.statusCheckRollup[]; .status != "COMPLETED" or .conclusion == "SUCCESS")' >/dev/null
+            if echo "$state" | jq -e 'any(.statusCheckRollup[]; .workflowName == "Validate Scoop packages" and .name == "Install and remove both apps") and
+                all(.statusCheckRollup[]; .conclusion == "SUCCESS")' >/dev/null; then
+              if echo "$state" | jq -e .isDraft >/dev/null; then
+                gh pr ready "$pr"
+              elif echo "$state" | jq -e '.mergeStateStatus == "CLEAN"' >/dev/null; then
+                gh pr merge "$pr" --squash --match-head-commit "$head"
+                test "$(gh pr view "$pr" --json state --jq .state)" = MERGED
+                break
+              fi
+            fi
+            sleep 20
+          done

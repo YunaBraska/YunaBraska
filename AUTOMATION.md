@@ -30,6 +30,7 @@ flowchart LR
 | Submit an existing Windows release asset to Chocolatey | Source repository | Its scoped `CHOCOLATEY_API_KEY` | The reusable publisher verifies the release checksum and performs a real local install before it pushes a package. |
 | Publish a tested app release | App repository | [GitHub App in the main-only release environment](GITHUB_RELEASES.md#app-publication) | One temporary token for the current repository. |
 | Update Homebrew casks and formulae | `YunaBraska/homebrew-tap` | Its `GITHUB_TOKEN` | The updater and tap are the same repository. |
+| Update Scoop manifests | `YunaBraska/YunaBraska` | `BOT_TOKEN` | The bucket runs its normal Windows PR check without the cross-repository credential. |
 | Validate a maintenance PR | Source repository | Its `GITHUB_TOKEN` | The updater dispatches its existing PR-build workflow for the exact commit. |
 
 Node maintenance follows the same explicit-check pattern as Maven Wrapper: GitHub may suppress the automatic pull-request event created by `GITHUB_TOKEN`, so it dispatches the repository's existing `🧪 CI · Pull Request` for the exact maintenance branch. These maintenance jobs grant `actions: write` only for that dispatch; they never start a release or publish artifacts. Central weekly maintenance recognizes a successful dispatched `build-pr.yml` run for the exact `bot/maintenance-*` commit as its green check; ordinary PR checks remain the gate for Dependabot and human PRs.
@@ -106,6 +107,16 @@ The tap is the only writer. Its scoped token creates a content-addressed update
 branch and a PR. The updater calls the normal formula CI read-only on the exact
 commit and merges its own PR only on success and an unchanged base and head.
 It never imports the central bot credential or waits for Monday maintenance.
+
+## Scoop updates
+
+After the release watch, Weekly Releases reconciles the dispatched Windows
+products with their existing `scoop-bucket` manifests. Only a newer date from
+the release publisher and the declared ZIP with a GitHub SHA-256 are eligible.
+An unchanged package needs no PR. The central bot merges a manifest update only
+after the bucket's Windows installation, version and removal test passes on that
+revision. The bucket test has no access to the central token. Microsoft Store
+review and Scoop do not wait for each other's approval.
 
 ## Microsoft Store updates
 
