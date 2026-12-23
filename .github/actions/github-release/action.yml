@@ -125,6 +125,33 @@ runs:
         created=true
         if [ "$#" -gt 0 ]; then
           gh release upload "$RELEASE_VERSION" "$@"
+          python3 -I - "$@" <<'PY'
+        import hashlib, json, os, subprocess, sys
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+
+        tag = os.environ["RELEASE_VERSION"]
+        draft = json.loads(subprocess.check_output(["gh", "release", "view", tag, "--json", "assets"]))
+        uploaded = {a["name"]: a["digest"] for a in draft["assets"] if a["state"] == "uploaded"}
+        files = {path.name: path for path in map(Path, sys.argv[1:])}
+        if uploaded.keys() != files.keys() or len(uploaded) != len(draft["assets"]):
+            sys.exit(f"Unexpected draft assets: {uploaded.keys() ^ files.keys()}")
+        base = f"https://github.com/{os.environ['GH_REPO']}/releases/download/{tag}/"
+        for name, path in files.items():
+            with path.open("rb") as stream:
+                if uploaded[name] != "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest():
+                    sys.exit(f"Draft checksum mismatch: {name}")
+            if not path.match("appcast*.xml"):
+                continue
+            items = ET.parse(path).findall("./channel/item/enclosure")
+            if len(items) != 1:
+                sys.exit(f"{name}: expected one Sparkle update")
+            url = items[0].get("url", "")
+            asset = files.get(url.removeprefix(base))
+            if not url.startswith(base) or not asset or asset.suffix not in (".dmg", ".zip") or \
+                    items[0].get("length") != str(asset.stat().st_size):
+                sys.exit(f"{name}: expected an update from this release with the declared size, got {url}")
+        PY
         fi
         case "${RELEASE_VERSION}" in
           *-*) gh release edit "${RELEASE_VERSION}" --draft=false --prerelease --latest=false ;;

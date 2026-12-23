@@ -3,7 +3,7 @@
 Chocolatey packages only publish stable Windows ZIP assets that already belong
 to a public GitHub release. The reusable publisher reads the release's
 `SHA256SUMS`, verifies the downloaded archive during a real local Chocolatey
-install, then optionally pushes the identical `.nupkg` to Chocolatey's
+install, checks the installed app's version and pushes the identical `.nupkg` to Chocolatey's
 community repository.
 
 ```mermaid
@@ -23,8 +23,8 @@ version.
 ## One organisation secret
 
 Create one `CHOCOLATEY_API_KEY` organisation secret and scope it only to the
-Windows products that publish packages. The publisher still creates and tests
-the `.nupkg` when the secret is absent. It checks the public catalog but skips the push.
+Windows products that publish packages. If a submission needs a key and none
+is configured, only the Chocolatey job fails. Its tested package remains available.
 
 The Community Repository moderates new packages. A successful push means the
 package was submitted. Add a Chocolatey install link to the product page only

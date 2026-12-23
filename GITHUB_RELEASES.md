@@ -12,8 +12,10 @@ creates a Git tag or GitHub Release.
 Products prepare and verify their assets and optional release notes. They can
 also pass a short prefix for generated notes. They do not invoke `gh release`.
 The shared publisher then creates a draft with the exact version as its title,
-uploads every prepared asset, and publishes only after upload succeeds. If a
-new publication fails, it removes its draft and new tag.
+uploads the files and compares their names and SHA-256 digests with GitHub's
+draft. Sparkle feeds must point to a ZIP or DMG in that release with the
+declared size. Failure removes the new draft and any newly created tag.
+Store approval is asynchronous and is never a condition for this check.
 
 Non-app callers use `wc_github_create_release.yml` with `contents: write`.
 Only downloads from a different build `run_id` also need `actions: read`.

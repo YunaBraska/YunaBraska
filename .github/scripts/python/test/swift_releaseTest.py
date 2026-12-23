@@ -147,7 +147,7 @@ VERSION = "2026.11.16"
 # GitHub is the external boundary. Execute the real publisher shell, including
 # its credential selection and cleanup, against a small stateful gh substitute.
 GH = r'''
-import json, os, pathlib, sys
+import hashlib, json, os, pathlib, sys
 state_file = pathlib.Path("state.json")
 state = json.loads(state_file.read_text())
 args = sys.argv[1:]
@@ -159,6 +159,9 @@ def finish(code=0, error=""):
         print(error, file=sys.stderr)
     sys.exit(code)
 if args[:2] == ["release", "view"]:
+    if state["draft"] and args[3:] == ["--json", "assets"]:
+        print(json.dumps({"assets": state["files"]}))
+        finish()
     finish(1, "HTTP 404: release not found")
 if args[0] == "api":
     finish(0 if state["tag"] else 1)
@@ -176,6 +179,10 @@ elif args[:2] == ["release", "upload"]:
         finish(1, "Upload failed")
     assert all(pathlib.Path("dist", name).is_file() for name in ["app.zip", "app.dmg", "appcast.xml"])
     assert all("dist/" + name in args for name in ["app.zip", "app.dmg", "appcast.xml"])
+    state["files"] = [dict(name=p.name, digest="sha256:" + hashlib.sha256(p.read_bytes()).hexdigest(),
+                           state="uploaded") for p in map(pathlib.Path, args[3:])]
+    if state["corrupt"]:
+        state["files"][0]["digest"] = "sha256:" + "0" * 64
     state["uploaded"] = True
 elif args[:2] == ["release", "edit"]:
     assert (state["uploaded"] or not state["assets"]) and "--draft=false" in args
@@ -244,7 +251,7 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertNotIn("skip-token-revoke", release)
 
     def publish(self, custom_token=None, historical=False, fail_upload=False, existing_tag=False, version=VERSION,
-                assets=True, notes_file="", notes_prefix=""):
+                assets=True, notes_file="", notes_prefix="", corrupt=False, destination="app.dmg", length=15):
         workflow = "wc_github_create_release.yml" if custom_token is None else "wc_app_delivery.yml"
         caller = (ROOT / ".github/workflows" / workflow).read_text()
         publication = caller.split("uses: $/.github/actions/github-release\n", 1)[1]
@@ -284,15 +291,18 @@ class CanonicalReleaseTest(unittest.TestCase):
             environment["PATH"] = str(directory) + os.pathsep + environment["PATH"]
             if assets:
                 (directory / "dist").mkdir()
-                for name in ("app.zip", "app.dmg", "appcast.xml"):
+                for name in ("app.zip", "app.dmg"):
                     (directory / "dist" / name).write_text("tested artifact")
+                (directory / "dist/appcast.xml").write_text(
+                    f'<rss><channel><item><enclosure length="{length}" url="https://github.com/example/app/releases/'
+                    f'download/{version}/{destination}"/></item></channel></rss>')
                 if notes_file:
                     (directory / "dist" / notes_file).write_text("release notes")
             state_file = directory / "state.json"
             state_file.write_text(json.dumps({
                 "accepted_token": "publisher-token" if historical else "github-token",
                 "tag": existing_tag, "draft": False, "published": False,
-                "uploaded": False, "calls": [], "fail_upload": fail_upload, "assets": assets,
+                "uploaded": False, "calls": [], "fail_upload": fail_upload, "assets": assets, "corrupt": corrupt,
             }))
             result = subprocess.run(["/bin/sh", "-c", render(script)], cwd=directory,
                                     env=environment, text=True, capture_output=True, timeout=10)
@@ -305,6 +315,13 @@ class CanonicalReleaseTest(unittest.TestCase):
         result, state = self.publish("")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(state["calls"], [])
+
+    def test_mismatched_download_or_draft_contents_never_go_public(self):
+        for defect in (dict(corrupt=True), dict(destination="missing.zip"), dict(destination="../app.dmg"), dict(length=1)):
+            with self.subTest(defect=defect):
+                result, state = self.publish("publisher-token", historical=True, **defect)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(state["published"] or state["draft"] or state["tag"])
 
     def test_historical_revision_uses_installation_token(self):
         result, state = self.publish("publisher-token", historical=True)

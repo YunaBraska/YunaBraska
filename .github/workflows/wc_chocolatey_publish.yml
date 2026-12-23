@@ -198,8 +198,14 @@ jobs:
 
           choco install $env:PACKAGE_ID --source $output --yes --no-progress --limit-output
           $installedExecutable = Join-Path (Join-Path (Join-Path $env:ChocolateyInstall "lib/$env:PACKAGE_ID") 'tools') $env:EXECUTABLE_PATH
-          if (!(Test-Path -LiteralPath $installedExecutable -PathType Leaf)) { throw 'Chocolatey install did not provide the declared executable.' }
-          choco uninstall $env:PACKAGE_ID --yes --no-progress --limit-output
+          try {
+            $reported = & $installedExecutable --version 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or $reported -notmatch ("(?<![0-9.])" + [regex]::Escape($env:PACKAGE_VERSION) + "(?![0-9.])")) {
+              throw "Installed executable did not report $env:PACKAGE_VERSION."
+            }
+          } finally {
+            choco uninstall $env:PACKAGE_ID --yes --no-progress --limit-output
+          }
 
       - name: "📦 Retain Chocolatey package"
         if: steps.existing.outputs.skip == 'false'
@@ -216,6 +222,8 @@ jobs:
         env:
           CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
         run: |
-          if (!$env:CHOCOLATEY_API_KEY) { Write-Host 'Package verified without publishing.'; exit 0 }
+          if (!$env:CHOCOLATEY_API_KEY) { throw 'Package tested but not submitted. Configure CHOCOLATEY_API_KEY.' }
           $file = "$env:RUNNER_TEMP/chocolatey-$env:PACKAGE_ID/output/$env:PACKAGE_ID.$env:PACKAGE_VERSION.nupkg"
           choco push $file --source 'https://push.chocolatey.org/' --api-key $env:CHOCOLATEY_API_KEY --no-progress --limit-output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Submitted $env:PACKAGE_ID $env:PACKAGE_VERSION to Chocolatey. Approval is separate." >> $env:GITHUB_STEP_SUMMARY
