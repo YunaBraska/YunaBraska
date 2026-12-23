@@ -96,7 +96,9 @@ To publish a single product through the same pipeline, run
 on main with the exact repository name, for example `podlord`. Preview first,
 then turn off `dry_run` to dispatch. The literal `*` selects the whole batch.
 
-One Linux job watches dispatched releases once per minute. For products listed
+One Linux job watches apps with a distribution workflow and registered tap
+packages once per minute. Failed first releases are reported with the run URL
+even before a cask exists. The other products continue. For products listed
 in the tap, it starts the tap updater as soon as new stable releases appear.
 The tap also reconciles direct releases and missed notifications at 20:37 UTC.
 
@@ -107,7 +109,7 @@ It never imports the central bot credential or waits for Monday maintenance.
 
 ## Microsoft Store updates
 
-On the first attempt of a scheduled Monday run, PodLord and SquadSpeak also
+On the first attempt of a scheduled Monday run, apps with `windows-store.yml` also
 trigger [Microsoft Store submission](GITHUB_RELEASES.md#send-an-existing-release-to-a-store).
 The dispatcher checks the publication job, the installed MSIX test and the
 tag commit independently of unrelated channels. Cancelled runs are ineligible. The separate Store run reports the

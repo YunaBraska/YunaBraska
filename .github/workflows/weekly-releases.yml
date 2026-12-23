@@ -82,8 +82,13 @@ jobs:
             fi
 
             candidate=''
+            kind=other
             while IFS= read -r workflow_path; do
               [ -n "$workflow_path" ] || continue
+              case "$workflow_path" in
+                .github/workflows/windows-store.yml) kind=windows ;;
+                .github/workflows/distribution.yml) [ "$kind" = windows ] || kind=app ;;
+              esac
               if ! gh api -H 'Accept: application/vnd.github.raw+json' "repos/$repository/contents/$workflow_path?ref=$default_branch" > "$workflow_file"; then
                 echo "::warning::Skipping $repository because $workflow_path could not be read."
                 continue 2
@@ -98,7 +103,7 @@ jobs:
           $workflow_paths
           EOF
             [ -n "$candidate" ] || continue
-            printf '%s\t%s\t%s\n' "$repository" "$default_branch" "$candidate" >> "$releases_file"
+            printf '%s\t%s\t%s\t%s\n' "$repository" "$default_branch" "$candidate" "$kind" >> "$releases_file"
           done < "$RUNNER_TEMP/repos"
           if [ ! -s "$releases_file" ]; then
             echo "::error::No matching repository with one stable release workflow."
@@ -119,7 +124,7 @@ jobs:
           failures=0
 
           : > "$RUNNER_TEMP/runs"
-          while IFS="$(printf '\t')" read -r repository default_branch workflow_path; do
+          while IFS="$(printf '\t')" read -r repository default_branch workflow_path kind; do
             release_changed=true
             workflow_file=${workflow_path##*/}
             latest_tag=$(gh release list --repo "${repository}" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
@@ -162,8 +167,8 @@ jobs:
             elif id=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' "repos/$repository/actions/workflows/$workflow_file/dispatches" \
                 -f ref="$default_branch" --jq .workflow_run_id) && [ -n "$id" ] && [ "$id" != null ]; then
               echo "Dispatched ${repository}:${workflow_file}@${default_branch}."
-              jq -cn --arg repo "$repository" --arg tag "${latest_tag:-none}" --argjson id "$id" \
-                '[$repo, $tag, $id]' >> "$RUNNER_TEMP/runs"
+              jq -cn --arg repo "$repository" --arg tag "${latest_tag:-none}" --argjson id "$id" --arg kind "$kind" \
+                '[$repo, $tag, $id, $kind]' >> "$RUNNER_TEMP/runs"
             else
               echo "Could not dispatch ${repository}:${workflow_file}@${default_branch}." >&2
               failures=$((failures + 1))
@@ -208,8 +213,8 @@ jobs:
             --arg trigger "$GITHUB_EVENT_NAME:$GITHUB_RUN_ATTEMPT" '
             .[] | .[0] as $repo |
             ($packages | split("\n") | index($repo) != null) as $tap |
-            ($trigger == "schedule:1" and ($repo == "YunaBraska/podlord" or $repo == "YunaBraska/SquadSpeak")) as $store |
-            select($tap or $store) | . + [$tap, $store] | @tsv' > "$RUNNER_TEMP/pending"
+            select($tap or .[3] == "app" or .[3] == "windows") |
+            .[:3] + [$tap, ($trigger == "schedule:1" and .[3] == "windows")] | @tsv' > "$RUNNER_TEMP/pending"
           while [ -s "$RUNNER_TEMP/pending" ]; do
             : > "$RUNNER_TEMP/next"
             sync=false
@@ -219,12 +224,16 @@ jobs:
               if [ "$tag" != none ] && [ "$tag" != "$previous" ]; then
                 if [ "$tap" = true ]; then sync=true; tap=false; fi
               elif [ "${run%%:*}" != pending ]; then
+                if [ "${run%%:*}" != success ]; then
+                  echo "::error::$repo did not publish (${run%%:*}): https://github.com/$repo/actions/runs/$id"
+                  failed=1
+                fi
                 continue
               fi
 
               # The independently verified MSIX may finish after the public downloads.
               if [ "${run%%:*}" = pending ]; then
-                if [ "$tap" = true ] || [ "$store" = true ]; then
+                if [ "$tag" = none ] || [ "$tag" = "$previous" ] || [ "$store" = true ]; then
                   echo "$repo $previous $id $tap $store" >> "$RUNNER_TEMP/next"
                 fi
                 continue
@@ -234,7 +243,11 @@ jobs:
               published=$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" \
                 --jq '[.jobs[] | select(.conclusion == "success") | .name] |
                   any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))')
-              [ "$published" = true ] || continue
+              if [ "$published" != true ]; then
+                echo "::error::Missing verified MSIX for $repo: https://github.com/$repo/actions/runs/$id"
+                failed=1
+                continue
+              fi
               sha=$(gh api "repos/$repo/commits/$tag" --jq .sha)
               if [ "$sha" != "${run#*:}" ] || ! gh workflow run store-submission.yml --repo "$GITHUB_REPOSITORY" --ref main \
                 -f product="${repo#*/}" -f platform=WINDOWS -f version="$tag" -f submit=true; then

@@ -23,7 +23,7 @@ class WeeklyRelease(unittest.TestCase):
         git("init", "-q", "--initial-branch=main")
         git("config", "uploadpack.allowFilter", "true")
         git("config", "--file", str(self.root / "config"), f"url.{repo.as_uri()}.insteadOf", "https://github.com/YunaBraska/podlord.git")
-        (self.root / "releases.tsv").write_text("YunaBraska/podlord\tmain\t.github/workflows/release.yml\n")
+        (self.root / "releases.tsv").write_text("YunaBraska/podlord\tmain\t.github/workflows/release.yml\twindows\n")
         for file in (".github/workflows/product-pages.yml", "docs/Page/index.md", "docs/Page/_data/oauth.yml"):
             path = repo / file
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -51,9 +51,10 @@ case "$*" in
   "repo list "*) printf 'YunaBraska/Sentrio\\tmain\\nYunaBraska/podlord\\tmain\\n' ;;
   *contents/.github/workflows/release.yml*|*contents/.github/workflows/other.yml*) echo '# yuna-release: true' ;;
   *contents/.github/workflows?ref=main*) printf '.github/workflows/release.yml\\n%s\\n' "$EXTRA" ;;
+  *contents/.github/workflows/distribution.yml*|*contents/.github/workflows/windows-store.yml*) echo 'name: distribution' ;;
   *weekly-releases.yml/runs*) echo 11 ;;
   *actions/runs/11/jobs*) printf '%s\\n' "$PRIOR" ;;
-  "release list --repo YunaBraska/podlord "*|"release list --repo YunaBraska/SquadSpeak "*) printf '%s\\n' "$TAG" ;;
+  "release list --repo YunaBraska/"*) printf '%s\\n' "$TAG" ;;
   *actions/workflows/release.yml/dispatches*) echo 42 ;;
   *actions/runs/42/jobs*)
     jq -n --arg name "${JOB:-delivery / delivery / release}" --arg conclusion "${PUBLISHED:-success}" \
@@ -103,15 +104,35 @@ esac
         self.tap()
         for tag, count in [("2026.12.8", 0), ("2026.12.15", 1)]:
             result = self.step("notify", GITHUB_EVENT_NAME="workflow_dispatch", TAG=tag,
-                               RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42],
-                                                ["YunaBraska/other", "none", 43]]))
+                               RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42, "windows"],
+                                                ["YunaBraska/other", "none", 43, "other"]]))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.calls.read_text().count("workflow run"), count)
+
+    def test_failed_first_app_release_without_tap_is_visible_and_other_apps_continue(self):
+        self.tap()
+        result = self.step("notify", WAIT="yes", STATE="failure", TAG="none",
+                           RUNS=json.dumps([["YunaBraska/Viamiora", "none", 42, "app"],
+                                            ["YunaBraska/podlord", "none", 42, "windows"]]))
+        self.assertNotEqual(result.returncode, 0)
+        for app in ("Viamiora", "podlord"):
+            self.assertIn(f"https://github.com/YunaBraska/{app}/actions/runs/42", result.stdout)
+        self.assertNotIn("workflow run", self.calls.read_text())
+
+    def test_discovery_carries_app_capabilities_to_the_release_watch(self):
+        for extra, kind in [("", "other"), ("distribution", "app"), ("windows-store", "windows")]:
+            path = f".github/workflows/{extra}.yml" if extra else ""
+            result = self.step("discover", EXTRA=path, GITHUB_EVENT_NAME="workflow_dispatch", TARGET="podlord")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = self.step("dispatch", TAG="")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(self.out.read_text().splitlines()[-1].removeprefix("runs=")),
+                             [["YunaBraska/podlord", "none", 42, kind]])
 
     def test_monday_notifies_tap_immediately_and_store_once_after_success(self):
         self.tap()
         result = self.step("notify", WAIT="yes", TAG="2026.12.15",
-                           RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42]]))
+                           RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42, "windows"]]))
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls.read_text()
         self.assertEqual(calls.count("workflow run update.yml"), 1)
@@ -122,7 +143,7 @@ esac
     def test_store_does_not_depend_on_a_tap_entry(self):
         self.tap()
         result = self.step("notify", TAG="2026.12.15",
-                           RUNS=json.dumps([["YunaBraska/SquadSpeak", "2026.12.8", 42]]))
+                           RUNS=json.dumps([["YunaBraska/SquadSpeak", "2026.12.8", 42, "windows"]]))
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls.read_text()
         self.assertIn("-f product=SquadSpeak -f platform=WINDOWS", calls)
@@ -130,7 +151,7 @@ esac
 
     def test_missing_tap_reports_failure_without_blocking_a_store_release(self):
         result = self.step("notify", TAG="2026.12.15",
-                           RUNS=json.dumps([["YunaBraska/SquadSpeak", "2026.12.8", 42]]))
+                           RUNS=json.dumps([["YunaBraska/SquadSpeak", "2026.12.8", 42, "windows"]]))
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(self.calls.exists())
         self.assertIn("-f product=SquadSpeak -f platform=WINDOWS", self.calls.read_text())
@@ -138,8 +159,8 @@ esac
     def test_failed_dispatch_reports_failure_without_dropping_other_updates(self):
         self.tap()
         result = self.step("notify", STORE_EXIT="1", TAG="2026.12.15",
-                           RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42],
-                                            ["YunaBraska/SquadSpeak", "2026.12.8", 42]]))
+                           RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42, "windows"],
+                                            ["YunaBraska/SquadSpeak", "2026.12.8", 42, "windows"]]))
         self.assertNotEqual(result.returncode, 0)
         calls = self.calls.read_text()
         self.assertEqual(calls.count("workflow run store-submission.yml"), 2)
@@ -148,7 +169,7 @@ esac
     def test_an_unrelated_failed_channel_does_not_block_a_verified_msix(self):
         self.tap()
         result = self.step("notify", STATE="failure", TAG="2026.12.15",
-                           RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42]]))
+                           RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42, "windows"]]))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls.read_text().count("workflow run store-submission.yml"), 1)
 
@@ -158,14 +179,14 @@ esac
                           {"JOB": "delivery / verify / Linux · release"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
                           {"TAG": "2026.12.8"}, {"GITHUB_RUN_ATTEMPT": "2"}, {"COMMIT": "another"}]:
             with self.subTest(overrides=overrides):
-                result = self.step("notify", RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42]]),
+                result = self.step("notify", RUNS=json.dumps([["YunaBraska/podlord", "2026.12.8", 42, "windows"]]),
                                    **{"TAG": "2026.12.15", **overrides})
                 self.assertNotIn("store-submission.yml", self.calls.read_text())
-                self.assertEqual(result.returncode == 0, "COMMIT" not in overrides, result.stderr)
+                self.assertEqual(result.returncode == 0, not overrides.keys() & {"COMMIT", "MSIX", "PUBLISHED", "JOB"}, result.stderr)
 
     def test_preview_never_dispatches_and_real_batch_records_the_run_id(self):
-        (self.root / "releases.tsv").write_text("YunaBraska/podlord\tmain\t.github/workflows/release.yml\n")
-        for dry, runs in [("true", []), ("false", [["YunaBraska/podlord", "none", 42]])]:
+        (self.root / "releases.tsv").write_text("YunaBraska/podlord\tmain\t.github/workflows/release.yml\twindows\n")
+        for dry, runs in [("true", []), ("false", [["YunaBraska/podlord", "none", 42, "windows"]])]:
             result = self.step("dispatch", GITHUB_EVENT_NAME="workflow_dispatch", DRY_RUN=dry, TAG="")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.calls.read_text().count("/dispatches"), len(runs))
