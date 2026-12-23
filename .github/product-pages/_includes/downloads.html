@@ -4,39 +4,30 @@
     {% assign latest = site.repository | append: '/releases/latest' %}
     {% if page.archives %}
       {% capture archives %}
-        <p><a href="{{ latest }}">All GitHub downloads</a></p>
-        <p>Mac ZIP: <a href="{{ latest }}/download/{{ page.archives.arm }}">Apple silicon</a> · <a href="{{ latest }}/download/{{ page.archives.intel }}">Intel</a></p>
-        <p><a href="{{ latest }}/download/{{ page.archives.windows }}">Windows x64 ZIP</a> {{ page.archives.note | escape }}</p>
+        <a href="{{ latest }}/download/{{ page.archives.arm }}">Mac Apple silicon</a> ·
+        <a href="{{ latest }}/download/{{ page.archives.intel }}">Mac Intel</a> ·
+        <a href="{{ latest }}/download/{{ page.archives.windows }}">Windows x64 ZIP</a>
+        {% if page.archives.note %}<small>{{ page.archives.note | escape }}</small>{% endif %}
       {% endcapture %}
-      {% include download-row.html channel="github" platform="macOS, Windows, Linux" body=archives %}
+      {% include download-row.html channel="github" platform="macOS, Windows, Linux" url=latest body=archives %}
     {% else %}
       {% include download-row.html channel="github" platform="macOS" url=latest %}
     {% endif %}
 
     {% capture brew %}
-      <p>macOS {{ page.macos }}+</p>
+      {% if page.linux_dependencies %}<small>macOS</small>{% endif %}
       <pre><code>brew install --cask yunabraska/tap/{{ page.cask }}</code></pre>
-      <details>
-        <summary>Homebrew not working? Fix an old tap or formula</summary>
-        <p>On Mac, use <code>--cask</code> instead of <code>--formula</code>. Check the tap:</p>
-        <pre><code>brew tap-info yunabraska/tap</code></pre>
-        <p>If <strong>From</strong> points to an old folder, switch to the <a href="https://github.com/YunaBraska/homebrew-tap">public tap</a>. Already there? Run only the update.</p>
-        <pre><code>brew tap --custom-remote yunabraska/tap https://github.com/YunaBraska/homebrew-tap.git
-brew update</code></pre>
-        <p>If Homebrew asks for trust, allow only this cask if you trust it:</p>
-        <pre><code>brew trust --cask yunabraska/tap/{{ page.cask }}</code></pre>
-        <p>Retry the install command above.</p>
-      </details>
       {% if page.linux_dependencies %}
-        <p>Linux · Ubuntu 26.04</p>
-        <pre><code>{{ page.linux_dependencies | escape }}</code></pre>
+        <details>
+          <summary>Linux · Ubuntu 26.04 prerequisites</summary>
+          <pre><code>{{ page.linux_dependencies | escape }}</code></pre>
+        </details>
         <pre><code>brew install --formula yunabraska/tap/{{ page.cask }}</code></pre>
       {% endif %}
     {% endcapture %}
     {% capture brew_platform %}macOS {{ page.macos }}+{% if page.linux_dependencies %}, Linux{% endif %}{% endcapture %}
     {% include download-row.html channel="homebrew" platform=brew_platform body=brew %}
   {% else %}
-    <p>No public download yet. <a href="{{ site.repository }}/releases">Check releases</a></p>
     {% include download-row.html channel="github" platform="macOS" status="Not released" %}
     {% include download-row.html channel="homebrew" platform="macOS" status="Not listed" %}
   {% endif %}
@@ -46,31 +37,43 @@ brew update</code></pre>
   {% if site.microsoft_store_url %}
     {% include download-row.html channel="microsoft-store" platform="Windows" url=site.microsoft_store_url %}
     {% assign store_id = site.microsoft_store_url | split: '/' | last %}
-    {% capture winget %}<p>Microsoft Store · PowerShell</p><pre><code>winget install {{ store_id }} -s msstore</code></pre>{% endcapture %}
+    {% capture winget %}<pre><code>winget install {{ store_id }} -s msstore</code></pre>{% endcapture %}
     {% include download-row.html channel="winget" platform="Windows" body=winget %}
   {% endif %}
   {% if page.chocolatey %}
-    {% capture choco %}
-      <p>Administrator PowerShell · <a href="https://community.chocolatey.org/packages/{{ page.chocolatey }}">View package</a></p>
-      <pre><code>{% if page.choco_dependency %}choco install {{ page.choco_dependency }}
-{% endif %}choco install {{ page.chocolatey }}</code></pre>
-    {% endcapture %}
-    {% include download-row.html channel="chocolatey" platform="Windows" body=choco %}
+    {% assign package_url = 'https://community.chocolatey.org/packages/' | append: page.chocolatey %}
+    {% capture choco %}<pre><code>{% if page.choco_dependency %}choco install {{ page.choco_dependency }}
+{% endif %}choco install {{ page.chocolatey }}</code></pre>{% endcapture %}
+    {% include download-row.html channel="chocolatey" platform="Windows · Admin PowerShell" url=package_url body=choco %}
   {% endif %}
   {% if page.scoop %}
     {% capture scoop %}
-      <p>PowerShell · Add missing buckets once:</p>
+      <small>Add missing buckets once:</small>
       <pre><code>{% if page.extras %}scoop bucket add extras
 {% endif %}scoop bucket add nanonative https://github.com/YunaBraska/scoop-bucket</code></pre>
       <pre><code>scoop install nanonative/{{ page.scoop }}</code></pre>
     {% endcapture %}
-    {% include download-row.html channel="scoop" platform="Windows" body=scoop %}
+    {% include download-row.html channel="scoop" platform="Windows · PowerShell" body=scoop %}
   {% endif %}
   {% if page.snap %}
-    {% capture snap %}<p><a href="https://snapcraft.io/{{ page.snap }}">View on Snap Store</a></p><pre><code>sudo snap install {{ page.snap }}</code></pre>{% endcapture %}
-    {% include download-row.html channel="snap-store" platform="Linux" body=snap %}
+    {% assign snap_url = 'https://snapcraft.io/' | append: page.snap %}
+    {% capture snap %}<pre><code>sudo snap install {{ page.snap }}</code></pre>{% endcapture %}
+    {% include download-row.html channel="snap-store" platform="Linux" url=snap_url body=snap %}
   {% endif %}
   {% for item in page.pending %}
     {% include download-row.html channel=item.channel platform=item.platform status=item.status %}
   {% endfor %}
+  {% if page.cask %}
+    <details>
+      <summary>Homebrew: Fix an old tap or formula</summary>
+      <p>On Mac, use <code>--cask</code> instead of <code>--formula</code>. Check the tap:</p>
+      <pre><code>brew tap-info yunabraska/tap</code></pre>
+      <p>If <strong>From</strong> points to an old folder, switch to the <a href="https://github.com/YunaBraska/homebrew-tap">public tap</a>. Already there? Run only the update.</p>
+      <pre><code>brew tap --custom-remote yunabraska/tap https://github.com/YunaBraska/homebrew-tap.git
+brew update</code></pre>
+      <p>If Homebrew asks for trust, allow only this cask if you trust it:</p>
+      <pre><code>brew trust --cask yunabraska/tap/{{ page.cask }}</code></pre>
+      <p>Retry the <a href="#homebrew">install command</a>.</p>
+    </details>
+  {% endif %}
 </div>
