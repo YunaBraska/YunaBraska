@@ -17,6 +17,25 @@ def jobs(file):
 
 
 class PackageDelivery(unittest.TestCase):
+    def test_snap_publishes_only_tested_archives_of_the_latest_trusted_release(self):
+        flow = jobs("snap_package")
+        upload = flow["publish"]
+        self.assertEqual("package", upload["needs"])
+        self.assertNotIn("secrets.", json.dumps(flow["package"]))
+        self.assertIn("github.event.inputs.target == 'snap'", upload["if"])
+        self.assertIn("github.event_name == 'release'", upload["if"])
+        self.assertEqual("stable", upload["steps"][-1]["with"]["release"])
+        gate = upload["steps"][0]["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = Path(tmp, "gh")
+            gh.write_text('#!/bin/sh\n[ "$1 $2" = "release view" ] || exit 1\necho "$LATEST"\n')
+            gh.chmod(0o700)
+            for latest, allowed in [("2026.12.22", True), ("2026.12.23", False), ("", False)]:
+                result = subprocess.run(["sh", "-eu", "-c", gate], capture_output=True,
+                    env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "example/app",
+                         "VERSION": "2026.12.22", "LATEST": latest})
+                self.assertEqual(result.returncode == 0, allowed, latest)
+
     def test_only_qualified_java_builds_publish_and_registries_cannot_block_github(self):
         flow = jobs("java_delivery")
         self.assertEqual("build", jobs("java_release")["native"]["needs"])

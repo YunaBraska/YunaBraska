@@ -44,8 +44,15 @@ the previous key.
 
 After the publisher makes the GitHub release public, each app runs
 `distribution.yml`. Apple uploads run independently per platform, alongside
-Chocolatey and Snap package tests where supported. No distribution job can
+Chocolatey and Snap publication where supported. No distribution job can
 create a tag, publish a GitHub release or send an app to App Review.
+
+Snap tests both architectures on X11 and Wayland before publishing the installed
+archives to `stable`. Only the distribution caller passes `SNAPCRAFT_STORE_CREDENTIALS`.
+Use an [exported login](https://documentation.ubuntu.com/snapcraft/stable/how-to/publishing/authenticate/)
+restricted to that snap and channel. PRs and standalone packaging never publish.
+To recover a partial upload, check the Store revisions, then rerun only the
+failed upload job. A superseded release cannot be retried.
 
 For example, to recover only Chocolatey, choose the app's **Distribution**
 workflow on `main`, or run:
