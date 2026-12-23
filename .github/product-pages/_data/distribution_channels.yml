@@ -8,4 +8,6 @@ homebrew: Homebrew
 microsoft-store: Microsoft Store
 opendmg: OpenDMG
 setapp: Setapp
-winget: WinGet community repository
+scoop: Scoop
+snap-store: Snap Store
+winget: WinGet

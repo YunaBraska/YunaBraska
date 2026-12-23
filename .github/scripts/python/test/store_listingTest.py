@@ -44,6 +44,16 @@ class ListingTest(unittest.TestCase):
         config.write_text(config.read_text() + "oauth_redirect_uri: demo://auth\n")
         self.assertNotEqual(self.check().returncode, 0)
 
+    def test_downloads_allow_pending_stores_but_not_ambiguous_links(self):
+        page = self.site / "install.html"
+        row = '<details id="homebrew"><summary>Homebrew</summary><code>brew install app</code></details>'
+        page.write_text(row + '<div id="apple-store">Submitted</div>')
+        self.assertEqual(self.check().returncode, 0)
+        for invalid in (row, '<a href="">Store</a>', '<a href="#">Store</a>'):
+            with self.subTest(invalid=invalid):
+                page.write_text(row + invalid)
+                self.assertNotEqual(self.check().returncode, 0)
+
     def test_not_a_store_app_still_requires_public_privacy_page(self):
         self.assertEqual(self.check().returncode, 0)
         (self.site / "privacy.html").unlink()
