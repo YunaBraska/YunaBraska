@@ -8,6 +8,7 @@ on:
       - .github/workflows/wc_draft.yml
       - .github/workflows/wc_java*.yml
       - .github/workflows/wc_node_release.yml
+      - .github/workflows/wc_snap_package.yml
       - .github/workflows/wc_dotnet_build_common.yml
       - .github/scripts/python/test/package_deliveryTest.py
       - .github/workflows/weekly-maintenance.yml

@@ -2,6 +2,9 @@ name: Snap package
 
 on:
   workflow_call:
+    secrets:
+      SNAPCRAFT_STORE_CREDENTIALS:
+        required: false
     inputs:
       snap_name:
         type: string
@@ -138,3 +141,38 @@ jobs:
           name: ${{ inputs.snap_name }}-snap-${{ matrix.arch }}
           path: ${{ steps.build.outputs.snap }}
           if-no-files-found: error
+
+  publish:
+    needs: package
+    if: >-
+      inputs.release_tag != '' &&
+      ((github.event_name == 'release' && github.event.action == 'published' &&
+        !github.event.release.prerelease && github.event.release.author.login == 'nanonative-release-publisher[bot]') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.inputs.target == 'snap'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - name: Require the latest published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.release_tag }}
+        shell: sh
+        run: |
+          set -eu
+          latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName,author,isDraft,isPrerelease \
+            --jq 'select(.author.login == "nanonative-release-publisher[bot]" and (.isDraft or .isPrerelease | not)) | .tagName')
+          test "$latest" = "$VERSION" || { echo "::error::Not the latest verified stable release: $VERSION"; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.snap_name }}-snap-${{ matrix.arch }}
+      - name: Publish the installed and tested snap
+        uses: canonical/action-publish@214b86e5ca036ead1668c79afb81e550e6c54d40 # v1.2.0
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ inputs.snap_name }}_${{ inputs.release_tag }}_${{ matrix.arch }}.snap
+          release: stable
