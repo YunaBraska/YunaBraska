@@ -1,0 +1,16 @@
+{% capture label %}
+  {% include distribution-icon.html channel=include.channel %}
+  <strong>{{ site.data.distribution_channels[include.channel] | escape }}</strong>
+  <span class="channel-platform">{{ include.platform | escape }}</span>
+  <span class="channel-status">{{ include.status | default: 'Available' | escape }}</span>
+{% endcapture %}
+{% if include.status %}
+  <div class="channel-row" id="{{ include.channel }}">{{ label }}</div>
+{% elsif include.body %}
+  <details id="{{ include.channel }}">
+    <summary class="channel-row">{{ label }}<span aria-hidden="true">⌄</span></summary>
+    <div class="channel-body">{{ include.body }}</div>
+  </details>
+{% else %}
+  <a class="channel-row" id="{{ include.channel }}" href="{{ include.url | escape }}">{{ label }}<span aria-hidden="true">↗</span></a>
+{% endif %}
