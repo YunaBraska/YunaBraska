@@ -11,8 +11,7 @@ on:
       - .github/workflows/wc_chocolatey_publish.yml
       - .github/actions/apple-signing/**
       - .github/actions/cache-inputs/**
-      - .github/workflows/wc_cpp_linux_build.yml
-      - .github/workflows/wc_cpp_macos_build.yml
+      - .github/workflows/wc_cpp_*_build.yml
       - .github/workflows/wc_dotnet_build_native.yml
       - .github/actions/app-version/**
       - .github/actions/app-check/**
