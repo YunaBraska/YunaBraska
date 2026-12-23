@@ -92,7 +92,8 @@ jobs:
         uses: $/.github/actions/cache-inputs
         env:
           CACHE_INPUTS: ${{ inputs.cache_inputs }}
-      - uses: $/.github/actions/apple-toolchain
+      - name: 🛠️ Select Xcode
+        uses: $/.github/actions/apple-toolchain
       - name: 🔐 Check signing inputs
         shell: sh
         env:

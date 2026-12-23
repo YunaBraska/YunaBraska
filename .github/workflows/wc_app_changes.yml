@@ -1,4 +1,4 @@
-name: App build scope
+name: 🔎 CI · App checks
 
 on:
   workflow_call:
@@ -25,33 +25,38 @@ permissions:
 
 jobs:
   draft:
+    name: 📝 Draft
     if: github.event.pull_request.draft
     uses: ./.github/workflows/wc_draft.yml
 
   scope:
+    name: 🔎 Detect changes
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       required: ${{ github.event_name != 'pull_request' && '["build"]' || steps.diff.outputs.required }}
     steps:
-      - if: github.event_name == 'pull_request'
+      - name: 🧑‍💻 Checkout
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           sparse-checkout: .github/workflows
           sparse-checkout-cone-mode: false
           fetch-depth: 0
           persist-credentials: false
-      - id: diff
+      - name: 🔎 Select checks
+        id: diff
         if: github.event_name == 'pull_request'
         uses: $/.github/actions/app-version/scope
         env:
           EXTRA_CHECKS: ${{ inputs.checks }}
-      - name: Check shipped language catalogs
+      - name: 🌐 Check shipped language catalogs
         if: github.event_name == 'pull_request' && contains(fromJSON(steps.diff.outputs.required), 'build')
         uses: $/.github/actions/app-languages
 
   pages:
+    name: 📖 Preview · ${{ join(fromJSON(needs.scope.outputs.required || '[]'), ' + ') || 'not selected' }}
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.required || '[]'), 'pages')
     uses: ./.github/workflows/wc_build_pages.yml

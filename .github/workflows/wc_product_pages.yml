@@ -29,12 +29,14 @@ concurrency:
 
 jobs:
   build:
+    name: 📖 Pages
     uses: ./.github/workflows/wc_build_pages.yml
     with:
       source: ${{ inputs.source }}
       publish: ${{ inputs.publish }}
 
   deploy:
+    name: 🚀 Deploy site
     needs: build
     if: inputs.publish && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04

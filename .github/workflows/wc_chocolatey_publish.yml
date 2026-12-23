@@ -47,6 +47,7 @@ concurrency:
 
 jobs:
   publish:
+    name: 🍫 Publish package
     if: >-
       (github.event_name == 'release' && github.event.action == 'published' &&
        github.event.release.tag_name == inputs.version && !github.event.release.prerelease) ||
@@ -59,7 +60,7 @@ jobs:
       PACKAGE_ID: ${{ inputs.package_id }}
       PACKAGE_VERSION: ${{ inputs.version }}
     steps:
-      - name: Check the Community Repository before a retry
+      - name: 🔍 Check the Community Repository before a retry
         id: existing
         shell: pwsh
         run: |
@@ -216,7 +217,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Push the tested package
+      - name: 🚀 Push the tested package
         if: steps.existing.outputs.skip == 'false'
         shell: pwsh
         env:

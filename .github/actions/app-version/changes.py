@@ -51,4 +51,8 @@ if __name__ == "__main__":
         except subprocess.CalledProcessError:
             print("Unknown comparison. Require all checks.", file=sys.stderr)
             files = None
-        print(json.dumps(required_checks(files), separators=(",", ":")))
+        checks = required_checks(files)
+        if summary := environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a", encoding="utf-8") as output:
+                print("## 🔎 Scope · " + " + ".join(checks), file=output)
+        print(json.dumps(checks, separators=(",", ":")))

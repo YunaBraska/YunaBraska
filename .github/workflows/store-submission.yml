@@ -1,4 +1,5 @@
-name: Store submission
+name: 🏪 CD · Store submission
+run-name: ${{ inputs.submit && '🚀 Submit' || '🔎 Preview' }} · ${{ inputs.product }} · ${{ inputs.platform }} · ${{ inputs.version }}
 
 on:
   workflow_dispatch:
@@ -34,6 +35,7 @@ concurrency:
 
 jobs:
   release:
+    name: 🔎 Match release
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -45,7 +47,7 @@ jobs:
       identity: ${{ steps.lookup.outputs.identity }}
     steps:
       - id: lookup
-        name: Resolve the signed release and its store identity
+        name: 🔍 Resolve the signed release and its store identity
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.BOT_TOKEN }}
@@ -83,17 +85,20 @@ jobs:
           fi
 
   apple:
+    name: 🍎 Apple
     needs: release
     if: inputs.platform == 'MAC_OS' || inputs.platform == 'IOS'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: 🧑‍💻 Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           sparse-checkout: .github/actions/store-candidate
           persist-credentials: false
-      - uses: ./.github/actions/store-candidate/setup
-      - name: Check the prepared review and submit only the confirmed build
+      - name: 🧰 Prepare build lookup
+        uses: ./.github/actions/store-candidate/setup
+      - name: 🔍 Check the prepared review and submit only the confirmed build
         env:
           API_KEY: ${{ secrets.APPLE_REVIEW_KEY_ID }}
           API_ISSUER: ${{ secrets.APPLE_REVIEW_ISSUER_ID }}
@@ -111,19 +116,21 @@ jobs:
           "$STORE_PYTHON" -I .github/actions/store-candidate/review.py
 
   windows:
+    name: 🪟 Microsoft Store
     needs: release
     if: inputs.platform == 'WINDOWS'
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: 📥 Download tested MSIX
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           repository: YunaBraska/${{ inputs.product }}
           github-token: ${{ secrets.BOT_TOKEN }}
           run-id: ${{ needs.release.outputs.run }}
           artifact-ids: ${{ needs.release.outputs.artifact }}
           path: candidate
-      - name: Verify the tested package without executing it
+      - name: 🔍 Verify the tested package without executing it
         id: package
         env:
           VERSION: ${{ inputs.version }}
@@ -143,9 +150,10 @@ jobs:
             Write-Host "Verified $env:IDENTITY $env:VERSION"
             "path=$($files[0].FullName)" >> $env:GITHUB_OUTPUT
           } finally { $zip.Dispose() }
-      - if: inputs.submit
+      - name: 🧰 Set up Microsoft Store publisher
+        if: inputs.submit
         uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
-      - name: Submit only an existing product with no pending submission
+      - name: 🚀 Submit only an existing product with no pending submission
         if: inputs.submit
         shell: pwsh
         env:

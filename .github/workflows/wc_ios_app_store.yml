@@ -60,7 +60,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
-      - name: Download verified native Store inputs
+      - name: 📥 Download verified native Store inputs
         if: inputs.qualified_run != ''
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -68,9 +68,10 @@ jobs:
           run-id: ${{ inputs.qualified_run }}
           name: native-package-store-ios-arm64-${{ inputs.ref || github.sha }}
           path: ${{ runner.temp }}/store-inputs/native-package-store-ios-arm64-${{ inputs.ref || github.sha }}
-      - uses: $/.github/actions/apple-toolchain
+      - name: 🛠️ Select Xcode
+        uses: $/.github/actions/apple-toolchain
 
-      - name: Require iOS device SDK 27 or later
+      - name: 🔍 Require iOS device SDK 27 or later
         shell: sh
         run: |
           set -eu
@@ -78,12 +79,13 @@ jobs:
           printf 'iPhoneOS SDK: %s\n' "$sdk"
           test "${sdk%%.*}" -ge 27
 
-      - id: version
+      - name: 📅 Check version
+        id: version
         uses: $/.github/actions/app-version
         with:
           version: ${{ inputs.version || 'invalid' }}
 
-      - name: Prepare Store signing
+      - name: 🧰 Prepare Store signing
         id: signing
         timeout-minutes: 5
         uses: $/.github/actions/apple-signing
@@ -165,7 +167,7 @@ jobs:
           test "${signed_identifier}" = "${TEAM_ID}.${BUNDLE_ID}"
           test -n "${PROFILE_PATH}"
 
-      - name: Check Apple Store bundle policy
+      - name: 🔍 Check Apple Store bundle policy
         uses: $/.github/actions/check-apple-store
         with:
           package: dist/app-store/${{ inputs.app_name }}.ipa

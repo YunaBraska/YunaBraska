@@ -1,4 +1,5 @@
 name: 🏷️ CD · Weekly Releases
+run-name: ${{ inputs.dry_run && '🔎 Preview releases' || '🏷️ Weekly releases' }} · ${{ inputs.repository != '*' && inputs.repository || 'All repositories' }}
 
 on:
   schedule:
@@ -24,6 +25,7 @@ concurrency:
 
 jobs:
   release:
+    name: 🏷️ Plan releases
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -35,7 +37,7 @@ jobs:
       GH_TOKEN: ${{ secrets.BOT_TOKEN }}
     steps:
       - id: due
-        name: Skip the backup slot once weekly dispatch started
+        name: 🔍 Skip the backup slot once weekly dispatch started
         shell: sh
         run: |
           set -eu
@@ -47,12 +49,14 @@ jobs:
               --jq '.workflow_runs[] | select(.status == "completed") | .id')
             for run in $prior; do
               started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
-                --jq 'any(.jobs[].steps[]?; .name == "Dispatch releases" and .conclusion != "skipped" and .started_at != null)')
+                --jq 'any(.jobs[].steps[]?; (.name == "Dispatch releases" or .name == "🚀 Dispatch releases")
+                  and .conclusion != "skipped" and .started_at != null)')
               if [ "$started" = true ]; then dispatch=false; break; fi
             done
           fi
           echo "dispatch=$dispatch" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: 🧑‍💻 Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         if: steps.due.outputs.dispatch == 'true'
         with:
           sparse-checkout: .github/actions/app-version
@@ -110,7 +114,7 @@ jobs:
             exit 1
           fi
 
-      - name: Dispatch releases
+      - name: 🚀 Dispatch releases
         id: dispatch
         if: steps.due.outputs.dispatch == 'true'
         env:
@@ -179,6 +183,7 @@ jobs:
           test "${failures}" -eq 0
 
   distribute:
+    name: 📤 Homebrew and Microsoft Store
     needs: release
     permissions:
       contents: read
@@ -186,7 +191,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: 🧑‍💻 Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         continue-on-error: true
         with:
           repository: YunaBraska/homebrew-tap
@@ -195,7 +201,7 @@ jobs:
             Casks
             Formula
       - id: notify
-        name: Sync Homebrew on publication and submit successful Monday packages to Microsoft
+        name: 🚀 Sync Homebrew on publication and submit successful Monday packages to Microsoft
         shell: sh
         env:
           GH_TOKEN: ${{ secrets.BOT_TOKEN }}
@@ -264,6 +270,7 @@ jobs:
           exit "$failed"
 
   scoop:
+    name: 🪣 Scoop
     needs: [release, distribute]
     if: ${{ !cancelled() && contains(needs.release.outputs.runs, '"windows"') }}
     runs-on: ubuntu-24.04
@@ -273,13 +280,14 @@ jobs:
     env:
       GH_REPO: YunaBraska/scoop-bucket
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: 🧑‍💻 Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           repository: ${{ env.GH_REPO }}
           ref: main
           persist-credentials: false
       - id: scoop
-        name: Resolve declared Windows archives from stable releases
+        name: 🔍 Resolve declared Windows archives from stable releases
         shell: sh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -322,7 +330,7 @@ jobs:
               path.write_text(json.dumps(package, indent=4, ensure_ascii=False) + "\n")
           PY
       - id: submit_scoop
-        name: Merge only the exact bucket revision installed and tested on Windows
+        name: 🚀 Merge only the exact bucket revision installed and tested on Windows
         shell: sh
         env:
           GH_TOKEN: ${{ secrets.BOT_TOKEN }}
