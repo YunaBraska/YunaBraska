@@ -53,6 +53,15 @@ case "$*" in
   *contents/.github/workflows?ref=main*) printf '.github/workflows/release.yml\\n%s\\n' "$EXTRA" ;;
   *contents/.github/workflows/distribution.yml*|*contents/.github/workflows/windows-store.yml*) echo 'name: distribution' ;;
   *weekly-releases.yml/runs*) echo 11 ;;
+  "api repos/YunaBraska/Example/releases/latest") echo "$RELEASE" ;;
+  "pr list "*) echo 17 ;;
+  "pr view 17 --json state --jq .state") echo MERGED ;;
+  "pr view 17 "*)
+    jq -n --arg base "$(git rev-parse origin/main)" --arg head "${OVERRIDE:-$(git rev-parse origin/bot/scoop-$(git write-tree))}" \
+      --arg result "$RESULT" '{baseRefOid:$base,headRefOid:$head,isCrossRepository:false,state:"OPEN",
+      isDraft:false,mergeStateStatus:"CLEAN",statusCheckRollup:[{workflowName:"Validate Scoop packages",
+      name:"Install and remove both apps",status:"COMPLETED",conclusion:$result}]}' ;;
+  "pr merge 17 --squash --match-head-commit "*) exit 0 ;;
   *actions/runs/11/jobs*) printf '%s\\n' "$PRIOR" ;;
   "release list --repo YunaBraska/"*) printf '%s\\n' "$TAG" ;;
   *actions/workflows/release.yml/dispatches*) echo 42 ;;
@@ -93,6 +102,56 @@ esac
             result = self.step("due", GITHUB_EVENT_NAME=event, PRIOR=previous)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.out.read_text().splitlines()[-1], "dispatch=" + decision)
+
+    def test_scoop_updates_only_the_pinned_archive_from_the_official_release(self):
+        source = "https://github.com/YunaBraska/Example"
+        template = source + "/releases/download/$version/demo.zip"
+        manifest = self.root / "bucket/example.json"
+        manifest.parent.mkdir()
+        old = {"version": "2026.1.1", "checkver": {"github": source},
+               "autoupdate": {"architecture": {"64bit": {"url": template}}},
+               "architecture": {"64bit": {"url": template.replace("$version", "2026.1.1"), "hash": "a" * 64}}}
+        manifest.write_text(json.dumps(old))
+        release = {"tag_name": "2026.1.2", "author": {"login": "nanonative-release-publisher[bot]"},
+                   "assets": [{"browser_download_url": template.replace("$version", "2026.1.2"),
+                               "digest": "sha256:" + "b" * 64, "state": "uploaded"}]}
+        runs = json.dumps([["YunaBraska/Example", "2026.1.1", 42, "windows"]])
+        self.assertEqual(self.step("scoop", RUNS="[]").returncode, 0)
+        self.assertEqual(json.loads(manifest.read_text()), old)
+        for invalid in [{"assets": []}, {"author": {"login": "other"}}, {"tag_name": "2025.9.9"}]:
+            self.assertNotEqual(self.step("scoop", RUNS=runs, RELEASE=json.dumps(release | invalid)).returncode, 0)
+            self.assertEqual(json.loads(manifest.read_text()), old)
+        for _ in range(2):
+            result = self.step("scoop", RUNS=runs, RELEASE=json.dumps(release))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            actual = json.loads(manifest.read_text())
+            self.assertEqual(actual["version"], "2026.1.2")
+            self.assertEqual(actual["architecture"]["64bit"], {"url": template.replace("$version", "2026.1.2"), "hash": "b" * 64})
+
+    def test_scoop_merges_only_the_exact_successfully_installed_commit(self):
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                            *args], cwd=self.root, text=True).strip()
+        git("init", "-q", "--initial-branch=main")
+        git("init", "-q", "--bare", "remote.git")
+        git("remote", "add", "origin", (self.root / "remote.git").as_uri())
+        manifest = self.root / "bucket/example.json"
+        manifest.parent.mkdir()
+        manifest.write_text("{}")
+        git("add", "bucket")
+        git("commit", "-qm", "base")
+        git("push", "-q", "origin", "main")
+        for result, override in [("FAILURE", ""), ("SUCCESS", "different"), ("SUCCESS", "")]:
+            git("switch", "-q", "--detach", "origin/main")
+            git("restore", "--staged", "--", "bucket")
+            manifest.write_text('{"version":"2026.1.2"}')
+            attempt = self.step("submit_scoop", GIT_ALLOW_PROTOCOL="file", RESULT=result, OVERRIDE=override)
+            if result == "FAILURE" or override:
+                self.assertNotEqual(attempt.returncode, 0)
+                self.assertNotIn("pr merge", self.calls.read_text())
+            else:
+                self.assertEqual(attempt.returncode, 0, attempt.stderr)
+                self.assertIn("pr merge 17 --squash --match-head-commit " + git("rev-parse", "FETCH_HEAD"), self.calls.read_text())
 
     def tap(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
