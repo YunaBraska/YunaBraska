@@ -1,4 +1,4 @@
-name: Draft checks
+name: 📝 CI · Draft checks
 
 on:
   workflow_call:
@@ -10,16 +10,18 @@ permissions:
 
 jobs:
   syntax:
+    name: 🔍 Workflow syntax
     if: github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: 🧑‍💻 Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
           sparse-checkout: .github/workflows
           sparse-checkout-cone-mode: false
-      - name: Validate workflow YAML without executing project code
+      - name: 🔍 Validate workflow YAML without executing project code
         run: |
           ruby -ryaml -e '
             files = Dir.glob(".github/workflows/*.{yml,yaml}")

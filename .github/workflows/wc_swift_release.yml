@@ -1,4 +1,4 @@
-name: Build and deliver Swift app
+name: 🍎 CD · Swift delivery
 
 on:
   workflow_call:
@@ -19,12 +19,14 @@ on:
 
 jobs:
   plan:
+    name: 📋 Plan
     uses: ./.github/workflows/wc_app_plan.yml
     with:
       mode: ${{ inputs.mode }}
       force: ${{ inputs.force }}
 
   build:
+    name: 🧪 Build and test
     needs: plan
     if: needs.plan.outputs.mode != ''
     uses: ./.github/workflows/wc_swift_build_common.yml
@@ -41,6 +43,7 @@ jobs:
       MACOS_UPDATE_BRIDGE_KEY: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
 
   macos-upgrade:
+    name: ✨ Test Sparkle update
     needs: build
     if: inputs.mode == 'preflight'
     runs-on: macos-latest
@@ -48,25 +51,28 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: 📥 Checkout update profile
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
           sparse-checkout: .github/macos-upgrade-profile.json
           sparse-checkout-cone-mode: false
           path: product
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: 🧑‍💻 Checkout upgrade tests
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
           sparse-checkout: .github/scripts/macos
           path: workflows
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - name: 📥 Download update candidate
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: build-workspace
           path: ${{ runner.temp }}/candidate
-      - name: Download the previous stable update
+      - name: 📥 Download the previous stable update
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -80,7 +86,7 @@ jobs:
           gh release download "$tag" --dir "$root" --pattern appcast.xml
           asset=$(python3 workflows/.github/scripts/macos/sparkle-upgrade.py --read-feed "$root/appcast.xml")
           gh release download "$tag" --dir "$root" --pattern "$asset"
-      - name: Install update and verify the existing profile
+      - name: 🧪 Install update and verify the existing profile
         shell: sh
         env:
           MACOS_UPDATE_NEXT_PUBLIC_KEY: ${{ vars.MACOS_UPDATE_NEXT_PUBLIC_KEY }}
@@ -89,7 +95,8 @@ jobs:
           python3 workflows/.github/scripts/macos/sparkle-upgrade.py \
             --baseline "$RUNNER_TEMP/baseline" --candidate "$RUNNER_TEMP/candidate" \
             --profile product/.github/macos-upgrade-profile.json --report "$RUNNER_TEMP/upgrade-proof"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - name: 📤 Upload update test results
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()
         with:
           name: macos-sparkle-preflight
@@ -97,6 +104,7 @@ jobs:
           retention-days: 7
 
   delivery:
+    name: 📦 Deliver
     needs: [plan, build, macos-upgrade]
     if: >-
       !cancelled() && needs.build.result == 'success' &&

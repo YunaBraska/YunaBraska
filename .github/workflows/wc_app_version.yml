@@ -1,4 +1,4 @@
-name: App build version
+name: 📅 CI · App version
 
 on:
   workflow_call:
@@ -16,13 +16,15 @@ permissions: {}
 
 jobs:
   date:
+    name: 📅 Resolve date
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
       version: ${{ steps.date.outputs.version }}
       build_number: ${{ steps.date.outputs.build_number }}
     steps:
-      - id: date
+      - name: 📅 Check version
+        id: date
         uses: $/.github/actions/app-version
         with:
           version: ${{ inputs.version }}

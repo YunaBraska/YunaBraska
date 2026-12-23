@@ -1,4 +1,4 @@
-name: "Build product pages"
+name: 📖 CI · Build product pages
 
 on:
   workflow_call:
@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   build:
+    name: 🔨 Build site
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -46,7 +47,7 @@ jobs:
           build_revision: ${{ github.sha }}
           token: ${{ github.token }}
 
-      - name: Check public pages and local Store materials
+      - name: 🔍 Check public pages and local Store materials
         run: python3 -I "$PAGE_CHECKER" "$PAGE_SOURCE"
 
       - name: "📦 Upload Pages"

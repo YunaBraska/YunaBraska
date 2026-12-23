@@ -1,4 +1,4 @@
-name: Apple delivery
+name: 🍎 CD · Apple delivery
 
 on:
   workflow_call:
@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   candidate:
+    name: 🔎 Select build
     if: inputs.mode == 'snapshot' || inputs.mode == 'distribution'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -28,20 +29,23 @@ jobs:
       run: ${{ steps.lookup.outputs.run }}
       source: ${{ steps.lookup.outputs.source }}
     steps:
-      - name: Validate the planned version and source
+      - name: 🔍 Validate the planned version and source
         uses: $/.github/actions/app-version
         with:
           version: ${{ inputs.version || 'invalid' }}
-      - if: inputs.mode == 'snapshot'
+      - name: 🔍 Verify snapshot source
+        if: inputs.mode == 'snapshot'
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
           case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) exit 1 ;; esac
-      - if: inputs.mode == 'distribution'
+      - name: 🧰 Prepare build lookup
+        if: inputs.mode == 'distribution'
         id: setup
         uses: $/.github/actions/store-candidate/setup
-      - id: lookup
+      - name: 🔎 Find eligible Apple build
+        id: lookup
         if: inputs.mode == 'distribution'
         env:
           CANDIDATE: ${{ steps.setup.outputs.candidate }}
@@ -55,6 +59,7 @@ jobs:
         run: '"$STORE_PYTHON" -I "$CANDIDATE" >> "$GITHUB_OUTPUT"'
 
   macos:
+    name: 🍎 macOS
     needs: candidate
     if: inputs.platform == 'macos' && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
     uses: ./.github/workflows/wc_macos_app_store.yml
@@ -68,6 +73,7 @@ jobs:
     secrets: inherit
 
   ios:
+    name: 📱 iPhone + iPad
     needs: candidate
     if: inputs.platform == 'ios' && needs.candidate.outputs.source == '' && needs.candidate.outputs.build == ''
     uses: ./.github/workflows/wc_ios_app_store.yml
@@ -79,7 +85,7 @@ jobs:
     if: >-
       !cancelled() && needs.candidate.result == 'success' && needs.candidate.outputs.build == '' &&
       (needs.candidate.outputs.source != '' || needs.macos.result == 'success' || needs.ios.result == 'success')
-    name: "🛍️ upload"
+    name: 📤 ${{ inputs.mode == 'snapshot' && 'TestFlight' || 'App Store Connect' }}
     runs-on: xcode-27
     timeout-minutes: 30
     permissions:
@@ -88,7 +94,8 @@ jobs:
     env:
       PACKAGE: app-store-package/${{ inputs.app_name }}.${{ inputs.platform == 'ios' && 'ipa' || 'pkg' }}
     steps:
-      - uses: $/.github/actions/apple-toolchain
+      - name: 🛠️ Select Xcode
+        uses: $/.github/actions/apple-toolchain
       - name: "📥 Download Store Upload"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -97,7 +104,7 @@ jobs:
           name: ${{ inputs.platform == 'ios' && 'ios-app-store-package' || 'app-store-package' }}
           path: app-store-package
 
-      - name: Check Apple Store bundle policy
+      - name: 🔍 Check Apple Store bundle policy
         uses: $/.github/actions/check-apple-store
         env:
           STORE_EXPECTED_BUNDLE: ${{ inputs.bundle_id }}
@@ -106,10 +113,11 @@ jobs:
         with:
           package: ${{ env.PACKAGE }}
 
-      - if: github.run_attempt != '1'
+      - name: 🧰 Prepare build lookup
+        if: github.run_attempt != '1'
         id: setup
         uses: $/.github/actions/store-candidate/setup
-      - name: Recheck Apple when GitHub retries an interrupted upload
+      - name: 🔍 Recheck Apple when GitHub retries an interrupted upload
         if: github.run_attempt != '1'
         id: retry
         env:

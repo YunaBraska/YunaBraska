@@ -62,7 +62,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
-      - name: Download verified native Store inputs
+      - name: 📥 Download verified native Store inputs
         if: inputs.qualified_run != ''
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -70,14 +70,16 @@ jobs:
           run-id: ${{ inputs.qualified_run }}
           pattern: native-package-store-macos-*-${{ inputs.ref || github.sha }}
           path: ${{ runner.temp }}/store-inputs
-      - uses: $/.github/actions/apple-toolchain
+      - name: 🛠️ Select Xcode
+        uses: $/.github/actions/apple-toolchain
 
-      - id: version
+      - name: 📅 Check version
+        id: version
         uses: $/.github/actions/app-version
         with:
           version: ${{ inputs.version || 'invalid' }}
 
-      - name: Prepare Store signing
+      - name: 🧰 Prepare Store signing
         id: signing
         timeout-minutes: 5
         uses: $/.github/actions/apple-signing
@@ -109,10 +111,12 @@ jobs:
           mkdir -m 700 "$TMPDIR"
           sh scripts/package-app-store.sh "${APP_STORE_MARKETING_VERSION}" "${APP_STORE_BUILD_NUMBER}"
 
-      - uses: $/.github/actions/check-apple-store
+      - name: 🛡️ Verify Store bundle policy
+        uses: $/.github/actions/check-apple-store
         with:
           package: dist/app-store/${{ inputs.app_name }}.app
-      - uses: $/.github/actions/apple-signing/installer
+      - name: 🔐 Sign macOS installer
+        uses: $/.github/actions/apple-signing/installer
         timeout-minutes: 5
         with:
           app: dist/app-store/${{ inputs.app_name }}.app
@@ -120,7 +124,7 @@ jobs:
           keychain: ${{ steps.signing.outputs.keychain }}
           identity: ${{ steps.signing.outputs.installer_identity }}
 
-      - name: Record signed package size
+      - name: 📋 Record signed package size
         if: inputs.qualified_run != ''
         shell: sh
         env:

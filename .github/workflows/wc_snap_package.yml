@@ -1,4 +1,4 @@
-name: Snap package
+name: 📦 CI · Snap package
 
 on:
   workflow_call:
@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   package:
-    name: Snap on ${{ matrix.arch }}
+    name: 📦 Snap on ${{ matrix.arch }}
     runs-on: ubuntu-${{ inputs.ubuntu_version }}${{ matrix.runner_suffix }}
     timeout-minutes: 30
     strategy:
@@ -39,10 +39,11 @@ jobs:
           - arch: arm64
             runner_suffix: -arm
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: 🧑‍💻 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Stage the published Linux payload
+      - name: 📦 Stage the published Linux payload
         id: stage
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,13 +86,13 @@ jobs:
           SH
           chmod 755 "$project/package/bin/snap-desktop"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-      - name: Build the snap
+      - name: 🔨 Build the snap
         id: build
         uses: canonical/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1.3.0
         with:
           path: ${{ runner.temp }}/snap-project
           snapcraft-channel: 9.x/stable
-      - name: Verify the installed snap
+      - name: 🔍 Verify the installed snap
         env:
           SNAP_FILE: ${{ steps.build.outputs.snap }}
           SNAP_NAME: ${{ inputs.snap_name }}
@@ -136,13 +137,15 @@ jobs:
             exit 1
           fi
           if grep -Ei 'failed to create xkb context|failed to create wl_display' "$evidence/wayland.log"; then exit 1; fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: 📤 Upload tested snap
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ inputs.snap_name }}-snap-${{ matrix.arch }}
           path: ${{ steps.build.outputs.snap }}
           if-no-files-found: error
 
   publish:
+    name: 🚀 Publish to Snap Store
     needs: package
     if: >-
       inputs.release_tag != '' &&
@@ -156,7 +159,7 @@ jobs:
       matrix:
         arch: [amd64, arm64]
     steps:
-      - name: Require the latest published version
+      - name: 🔍 Require the latest published version
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.release_tag }}
@@ -166,10 +169,11 @@ jobs:
           latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName,author,isDraft,isPrerelease \
             --jq 'select(.author.login == "nanonative-release-publisher[bot]" and (.isDraft or .isPrerelease | not)) | .tagName')
           test "$latest" = "$VERSION" || { echo "::error::Not the latest verified stable release: $VERSION"; exit 1; }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: 📥 Download tested snap
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ inputs.snap_name }}-snap-${{ matrix.arch }}
-      - name: Publish the installed and tested snap
+      - name: 🚀 Publish the installed and tested snap
         uses: canonical/action-publish@214b86e5ca036ead1668c79afb81e550e6c54d40 # v1.2.0
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}

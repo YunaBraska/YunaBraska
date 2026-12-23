@@ -62,7 +62,8 @@ case "$*" in
       isDraft:false,mergeStateStatus:"CLEAN",statusCheckRollup:[{workflowName:"Validate Scoop packages",
       name:"Install and remove both apps",status:"COMPLETED",conclusion:$result}]}' ;;
   "pr merge 17 --squash --match-head-commit "*) exit 0 ;;
-  *actions/runs/11/jobs*) printf '%s\\n' "$PRIOR" ;;
+  *actions/runs/11/jobs*)
+    jq -n --arg name "$PRIOR" '{jobs:[{steps:[{name:$name,conclusion:"success",started_at:"today"}]}]}' | jq -r "$4" ;;
   "release list --repo YunaBraska/"*) printf '%s\\n' "$TAG" ;;
   *actions/workflows/release.yml/dispatches*) echo 42 ;;
   *actions/runs/42/jobs*)
@@ -97,8 +98,9 @@ esac
                               timeout=10)
 
     def test_only_first_scheduled_dispatch_runs_and_manual_preview_still_works(self):
-        for event, previous, decision in [("schedule", "false", "true"), ("schedule", "true", "false"),
-                                          ("workflow_dispatch", "true", "true")]:
+        for event, previous, decision in [("schedule", "Discover", "true"), ("schedule", "Dispatch releases", "false"),
+                                          ("schedule", "🚀 Dispatch releases", "false"),
+                                          ("workflow_dispatch", "🚀 Dispatch releases", "true")]:
             result = self.step("due", GITHUB_EVENT_NAME=event, PRIOR=previous)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.out.read_text().splitlines()[-1], "dispatch=" + decision)

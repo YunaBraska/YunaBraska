@@ -1,4 +1,4 @@
-name: Windows Store package
+name: 🪟 CI · Microsoft Store package
 
 on:
   workflow_call:
@@ -18,18 +18,20 @@ permissions:
 
 jobs:
   package:
-    name: Package and start installed MSIX
+    name: 🪟 MSIX / Package and start installed MSIX
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: 🧑‍💻 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - name: 📥 Download Windows archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ${{ inputs.source_artifact }}
           path: ${{ runner.temp }}/msix-input
-      - name: Pack, install and activate the x64 Store candidate
+      - name: 📦 Pack, install and activate the x64 Store candidate
         shell: pwsh
         env:
           MSIX_VERSION: ${{ inputs.version }}
@@ -170,7 +172,7 @@ jobs:
             Remove-Item -LiteralPath "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
           }
-      - name: Retain the verified, unsigned Store package
+      - name: 📤 Retain the verified, unsigned Store package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: microsoft-store-msix-${{ inputs.version }}-x64

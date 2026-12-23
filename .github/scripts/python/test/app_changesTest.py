@@ -30,9 +30,13 @@ class AppChangesTest(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def jobs(self, head, extra=""):
+        summary = self.root / ".git/scope.md"
         result = subprocess.check_output([sys.executable, ACTIONS / "app-version/changes.py", self.base, head],
-                                         cwd=self.root, env=dict(os.environ, EXTRA_CHECKS=extra), text=True)
-        return set(json.loads(result))
+                                         cwd=self.root, env=dict(os.environ, EXTRA_CHECKS=extra,
+                                                                 GITHUB_STEP_SUMMARY=str(summary)), text=True)
+        jobs = json.loads(result)
+        self.assertEqual(summary.read_text().splitlines()[-1], "## 🔎 Scope · " + " + ".join(jobs))
+        return set(jobs)
 
     def only_docs(self, head):
         return self.jobs(head) == {"pages"}

@@ -32,6 +32,7 @@ permissions:
 
 jobs:
   build:
+    name: 🍎 macOS
     runs-on: xcode-27
     timeout-minutes: 210
     env:
@@ -43,14 +44,16 @@ jobs:
           ref: ${{ inputs.mode == 'check' && (inputs.ref || github.event.pull_request.head.sha) || github.sha }}
           persist-credentials: false
 
-      - id: date_info
+      - name: 📅 Check version
+        id: date_info
         uses: $/.github/actions/app-version
         with:
           version: ${{ inputs.version }}
 
-      - uses: $/.github/actions/apple-toolchain
+      - name: 🛠️ Select Xcode
+        uses: $/.github/actions/apple-toolchain
 
-      - name: Check update signing keys
+      - name: 🔍 Check update signing keys
         if: env.SIGNED == 'true'
         uses: $/.github/actions/apple-signing/check-updates
         env:
@@ -108,7 +111,7 @@ jobs:
         uses: $/.github/actions/apple-signing/cleanup
         with:
           keychain: ${{ steps.signing.outputs.keychain }}
-      - name: Sign the bridge feed for installed clients
+      - name: 🔐 Sign the bridge feed for installed clients
         if: inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY
         shell: sh
         env:
