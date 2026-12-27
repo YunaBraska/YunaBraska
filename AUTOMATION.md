@@ -33,7 +33,7 @@ flowchart LR
 | Update Scoop manifests | `YunaBraska/YunaBraska` | `BOT_TOKEN` | The bucket runs its normal Windows PR check without the cross-repository credential. |
 | Validate a maintenance PR | Source repository | Its `GITHUB_TOKEN` | The updater dispatches its existing PR-build workflow for the exact commit. |
 
-Node maintenance follows the same explicit-check pattern as Maven Wrapper: GitHub may suppress the automatic pull-request event created by `GITHUB_TOKEN`, so it dispatches the repository's existing `🧪 CI · Pull Request` for the exact maintenance branch. These maintenance jobs grant `actions: write` only for that dispatch; they never start a release or publish artifacts. Central weekly maintenance recognizes a successful dispatched `build-pr.yml` run for the exact `bot/maintenance-*` commit as its green check; ordinary PR checks remain the gate for Dependabot and human PRs.
+Node and Maven Wrapper share [one maintenance action](.github/actions/maintenance-pr/action.yml). It reuses open PRs and dispatches `build-pr.yml` on their exact branch because PRs created with `GITHUB_TOKEN` may not start checks. Only this dispatch requires `actions: write`. Central maintenance checks the exact commit before merging. Dependabot and human PRs still use ordinary PR checks.
 
 ## Draft pull requests
 
@@ -131,7 +131,8 @@ products with their existing `scoop-bucket` manifests. Only a newer date from
 the release publisher and the declared ZIP with a GitHub SHA-256 are eligible.
 An unchanged package needs no PR. The central bot merges a manifest update only
 after the bucket's Windows installation, version and removal test passes on that
-revision. The bucket test has no access to the central token. Microsoft Store
+revision. GitHub runs the bucket workflow directly without the central bot token
+or a polling runner. Both base and head must still match. Microsoft Store
 review and Scoop do not wait for each other's approval.
 
 ## Microsoft Store updates
@@ -141,7 +142,9 @@ The first scheduled dispatch records Windows run IDs and previous tags for two d
 records at 11:47, 14:47, 17:47 and 20:47 UTC. Pending releases wait for the next slot.
 Only a new tag on the original commit with successful publication and installed MSIX
 jobs can trigger [Store submission](GITHUB_RELEASES.md#send-an-existing-release-to-a-store).
-Manual dispatches, cancellations and reruns do not authorize a submission.
+The checked package gets a two-day receipt keyed by product and artifact ID before
+contacting Partner Center. Later checks skip that package regardless of run titles.
+Manual release dispatches, cancellations and reruns do not authorize a submission.
 After a missed slot or a failed submission check Partner Center and the Store
 workflow before retrying manually.
 

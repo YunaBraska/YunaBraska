@@ -1,0 +1,49 @@
+name: Maintenance pull request
+description: Update tracked project inputs, reuse the maintenance branch and request its CI.
+inputs:
+  kind:
+    description: node or maven-wrapper
+    required: true
+  dry_run:
+    description: Check for changes without publishing
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: publish
+      name: 🛠️ Update dependencies and request checks
+      shell: sh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        BASE: ${{ github.event.repository.default_branch }}
+        KIND: ${{ inputs.kind }}
+        DRY_RUN: ${{ inputs.dry_run }}
+      run: |
+        set -eu
+        case "$KIND" in
+          node) title='build: update Node dependencies'; set -- package.json package-lock.json dist licenses.csv ;;
+          maven-wrapper) title='build: update Maven Wrapper'; set -- .mvn/wrapper mvnw mvnw.cmd ;;
+          *) exit 2 ;;
+        esac
+        branch="bot/maintenance-$KIND"
+        pr=$(gh pr list --base "$BASE" --head "$branch" --json number,isCrossRepository --jq 'map(select(.isCrossRepository == false))[0].number // empty')
+        if [ -z "$pr" ]; then
+          if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+            if git diff --quiet "origin/$BASE...origin/$branch" || git diff --quiet "origin/$BASE" "origin/$branch"; then exit 0; fi
+          else
+            if [ "$KIND" = node ]; then npm update; npm test; else ./mvnw -B -N wrapper:wrapper; fi
+            git diff --cached --quiet || { echo "Unexpected staged changes"; exit 1; }
+            for path do
+              if [ -e "$path" ] || git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then git add -A -- "$path"; fi
+            done
+            if git diff --cached --quiet; then exit 0; fi
+            if [ "$DRY_RUN" != false ]; then echo "Would push $branch"; exit 0; fi
+            git switch -c "$branch"
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$title"
+            git push origin "$branch"
+          fi
+          if [ "$DRY_RUN" != false ]; then echo "Would open $branch"; exit 0; fi
+          gh pr create --base "$BASE" --head "$branch" --title "$title" --body "$title"
+        fi
+        if [ "$DRY_RUN" = false ]; then gh workflow run build-pr.yml --ref "$branch"; fi

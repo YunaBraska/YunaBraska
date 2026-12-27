@@ -20,9 +20,10 @@ class WeeklyRelease(unittest.TestCase):
             self.assertCountEqual([row for batch in batches for row in batch["repos"]], rows)
         self.assertIn("fail-fast: false", WORKFLOW.read_text())
 
-    def test_distribution_never_waits_for_a_release(self):
-        self.assertNotIn("sleep 60", WORKFLOW.read_text())
-        self.assertNotIn("timeout-minutes: 240", WORKFLOW.read_text())
+    def test_distribution_never_waits_on_a_runner(self):
+        for path in (WORKFLOW, WORKFLOW.with_name("weekly-distribution.yml")):
+            self.assertNotIn("sleep ", path.read_text())
+            self.assertNotIn("timeout-minutes: 240", path.read_text())
 
     def test_weekly_git_never_embeds_credentials_in_clone_urls(self):
         for path in WORKFLOW.parent.glob("weekly-*.yml"):
@@ -84,7 +85,6 @@ class WeeklyRelease(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.out = self.root / "output"
         self.calls = self.root / "calls"
         gh = self.root / "gh"
         gh.write_text("""#!/bin/sh
@@ -94,22 +94,25 @@ case "$*" in
   "run list -w weekly-releases.yml "*) echo 99 ;;
   *runs/99/artifacts*) echo 1 ;;
   "run download 99 "*) mkdir -p 99/windows-0; cp windows.jsonl 99/windows-0/ ;;
-  "run list -w store-submission.yml "*) echo "$SUBMITTED" ;;
+  *actions/artifacts?name=msix-request-*) echo "${SUBMITTED:-0}" ;;
+  *actions/runs/42/artifacts*) echo "${ARTIFACT:-7}" ;;
   *weekly-releases.yml/runs*) echo 11 ;;
   *podlord/releases/latest*) echo "$VERSION" ;;
   *docs/Page/_config.yml*) echo "microsoft_store_url: https://apps.microsoft.com/detail/1234567890AB" ;;
   *contents/.github/workflows/windows-store.yml*) echo "identity: Example.Pod" ;;
   *actions/workflows/release.yml/runs*) echo '[42,43]' ;;
-  *actions/artifacts?name=*) echo '{"artifacts":[{"id":7,"expired":false,"workflow_run":{"id":42,"head_sha":"abc"}}]}' ;;
+  *actions/artifacts?name=*) jq -n --argjson ids "${RUNS_WITH_MSIX:-[42]}" '{artifacts: [$ids[] | {id:(. - 35),expired:false,workflow_run:{id:.,head_sha:"abc"}}]}' ;;
   "api repos/YunaBraska/Example/releases/latest") echo "$RELEASE" ;;
+  "pr list --base main --head bot/maintenance-"*) echo "$OPEN" ;;
+  "pr create --base main --head bot/maintenance-"*|"workflow run build-pr.yml "*) exit 0 ;;
   "pr list "*) echo 17 ;;
   "pr view 17 --json state --jq .state") echo MERGED ;;
   "pr view 17 "*)
     jq -n --arg base "$(git rev-parse origin/main)" --arg head "${OVERRIDE:-$(git rev-parse origin/bot/scoop-$(git write-tree))}" \
       --arg result "$RESULT" '{baseRefOid:$base,headRefOid:$head,isCrossRepository:false,state:"OPEN",
-      isDraft:false,mergeStateStatus:"CLEAN",statusCheckRollup:[{workflowName:"Validate Scoop packages",
+      isDraft:true,baseRefName:"main",mergeStateStatus:"DRAFT",statusCheckRollup:[{workflowName:"Validate Scoop packages",
       name:"Install and remove both apps",status:"COMPLETED",conclusion:$result}]}' ;;
-  "pr merge 17 --squash --match-head-commit "*) exit 0 ;;
+  "pr ready 17"|"pr merge 17 --squash --match-head-commit "*) exit 0 ;;
   *actions/runs/11/jobs*)
     jq -n --arg name "$PRIOR" '{jobs:[{steps:[{name:$name,conclusion:"success",started_at:"today"}]}]}' | jq -r "$4" ;;
   "release list --repo YunaBraska/invalid "*) echo HEAD ;;
@@ -136,9 +139,10 @@ esac
     def step(self, name, workflow=None, **env):
         workflow = workflow or (WORKFLOW if name in {"due", "discover", "dispatch"} else WORKFLOW.with_name("weekly-distribution.yml"))
         code = subprocess.check_output(["ruby", "-ryaml", "-e",
-            'steps = YAML.load_file(ARGV[0])["jobs"].values.flat_map { |job| job.fetch("steps", []) }; '
+            'yaml = YAML.load_file(ARGV[0]); steps = yaml.dig("runs", "steps") || yaml["jobs"].values.flat_map { |job| job.fetch("steps", []) }; '
             'print steps.find { |step| step["id"] == ARGV[1] }.fetch("run")', workflow, name], text=True)
         self.temp = Path(tempfile.mkdtemp(dir=self.root))
+        self.out = self.temp / "output"
         self.calls.write_text("")
         return subprocess.run(["bash", "-eu", "-c", code], cwd=self.root, capture_output=True, text=True,
                               env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "CALLS": str(self.calls),
@@ -150,6 +154,38 @@ esac
                                    "GH_TOKEN": "fixture", "GH_REPO": "YunaBraska/YunaBraska",
                                    "GITHUB_RUN_ID": "99", "GITHUB_RUN_ATTEMPT": "1", **env},
                               timeout=10)
+
+    def test_maintenance_reuses_existing_work_and_only_stages_the_declared_files(self):
+        action = WORKFLOW.parents[1] / "actions/maintenance-pr/action.yml"
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+        git("init", "-q", "--initial-branch=main")
+        git("init", "-q", "--bare", "remote.git")
+        git("remote", "add", "origin", (self.root / "remote.git").as_uri())
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base", "--allow-empty")
+        git("push", "-q", "origin", "main")
+        for executable in ("npm", "mvnw"):
+            path = self.root / executable
+            path.write_text("#!/bin/sh\nexit 0\n")
+            path.chmod(0o700)
+        for kind, file in [("node", "package-lock.json"), ("maven-wrapper", "mvnw")]:
+            git("switch", "-q", "--detach", "origin/main")
+            def update(**options):
+                result = self.step("publish", action, BASE="main", KIND=kind, **options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return self.calls.read_text()
+            Path(self.root, file).touch()
+            self.assertEqual(update(DRY_RUN="true").count("pr "), 1)
+            self.assertNotIn(f"origin/bot/maintenance-{kind}", git("branch", "--remotes"))
+            git("restore", "--staged", "--", file)
+            calls = update(DRY_RUN="false")
+            self.assertIn("pr create", calls)
+            self.assertIn("workflow run build-pr.yml", calls)
+            self.assertEqual(git("diff", "--name-only", "origin/main", "HEAD"), file)
+            self.assertIn("pr create", update(DRY_RUN="false"))
+            calls = update(DRY_RUN="false", OPEN="23")
+            self.assertNotIn("pr create", calls)
+            self.assertIn(f"workflow run build-pr.yml --ref bot/maintenance-{kind}", calls)
 
     def test_only_first_scheduled_dispatch_runs_and_manual_preview_still_works(self):
         for event, previous, decision in [("schedule", "Discover", "true"), ("schedule", "Dispatch releases", "false"),
@@ -197,16 +233,22 @@ esac
         git("add", "bucket")
         git("commit", "-qm", "base")
         git("push", "-q", "origin", "main")
-        for result, override in [("FAILURE", ""), ("SUCCESS", "different"), ("SUCCESS", "")]:
+        for result, head, base in [("FAILURE", "", ""), ("SUCCESS", "other", ""), ("SUCCESS", "", "old"), ("SKIPPED", "", "")]:
             git("switch", "-q", "--detach", "origin/main")
             git("restore", "--staged", "--", "bucket")
             manifest.write_text('{"version":"2026.1.2"}')
-            attempt = self.step("submit_scoop", GIT_ALLOW_PROTOCOL="file", RESULT=result, OVERRIDE=override)
-            if result == "FAILURE" or override:
+            prepare = self.step("submit_scoop", GIT_ALLOW_PROTOCOL="file")
+            self.assertEqual(prepare.returncode, 0, prepare.stderr)
+            self.assertNotIn("pr merge", self.calls.read_text())
+            values = dict(line.split("=", 1) for line in self.out.read_text().splitlines())
+            attempt = self.step("merge_scoop", RESULT=result, OVERRIDE=head,
+                                HEAD_SHA=values["head"], BASE_SHA=base or values["base"], PR=values["pr"])
+            if result == "FAILURE" or head or base:
                 self.assertNotEqual(attempt.returncode, 0)
                 self.assertNotIn("pr merge", self.calls.read_text())
             else:
                 self.assertEqual(attempt.returncode, 0, attempt.stderr)
+                self.assertIn("pr ready 17", self.calls.read_text())
                 self.assertIn("pr merge 17 --squash --match-head-commit " + git("rev-parse", "FETCH_HEAD"), self.calls.read_text())
 
     def test_exact_product_or_no_dispatch_on_typo(self):
@@ -227,11 +269,13 @@ esac
                          [{"repo": "YunaBraska/podlord", "previous": "2026.1.1", "id": 42}])
 
     def test_store_does_not_substitute_another_build_of_the_same_commit(self):
-        for expected in ("43", "42", ""):
+        for expected, artifact, runs, valid in [("43", "7", [42], False), ("42", "8", [42], False),
+                                                ("42", "7", [42, 43], True), ("", "", [42, 43], False), ("", "", [42], True)]:
             result = self.step("lookup", WORKFLOW.with_name("store-submission.yml"), COMMIT="abc",
-                               PRODUCT="podlord", PLATFORM="WINDOWS", VERSION="2026.12.15", SOURCE_RUN=expected)
-            self.assertEqual(result.returncode == 0, expected != "43", result.stderr)
-            if expected == "43":
+                               PRODUCT="podlord", PLATFORM="WINDOWS", VERSION="2026.12.15", SOURCE_RUN=expected,
+                               SOURCE_ARTIFACT=artifact, RUNS_WITH_MSIX=json.dumps(runs))
+            self.assertEqual(result.returncode == 0, valid, result.stderr)
+            if not valid:
                 self.assertFalse(self.out.exists())
             else:
                 self.assertIn("run=42", self.out.read_text())
@@ -246,12 +290,14 @@ esac
             ({"JOB": "delivery / verify / Linux · release"}, {}, "error"),
             ({"TAG": "2026.12.8"}, {}, "skip"), ({}, {"run_attempt": 2}, "error"),
             ({}, {"conclusion": None}, "skip"), ({}, {"conclusion": "cancelled"}, "skip"),
-            ({"SUBMITTED": "🚀 Submit · podlord · WINDOWS · 2026.12.15"}, {}, "skip")
+            ({"SUBMITTED": "1"}, {}, "skip"), ({"ARTIFACT": "null"}, {}, "error")
         ]:
             with self.subTest(overrides=overrides, changes=changes):
                 result = self.step("notify", INFO=json.dumps(run | changes), **(env | overrides))
                 self.assertEqual(result.returncode == 0, status != "error", result.stderr)
                 calls = self.calls.read_text()
+                self.assertNotIn("displayTitle", calls)
                 self.assertEqual(calls.count("workflow run store-submission.yml"), int(status == "submit"))
                 if status == "submit":
-                    self.assertIn("-f product=podlord -f platform=WINDOWS -f version=2026.12.15 -f submit=true -f source_run=42", calls)
+                    self.assertIn("actions/artifacts?name=msix-request-podlord-7", calls)
+                    self.assertIn("-f product=podlord -f platform=WINDOWS -f version=2026.12.15 -f submit=true -f source_run=42 -f source_artifact=7", calls)
