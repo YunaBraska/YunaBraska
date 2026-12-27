@@ -24,13 +24,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  plan:
     name: 🏷️ Plan releases
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 5
     outputs:
-      runs: ${{ steps.dispatch.outputs.runs }}
+      batches: ${{ steps.discover.outputs.batches }}
     permissions:
       contents: read
     env:
@@ -48,322 +48,115 @@ jobs:
             prior=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/weekly-releases.yml/runs?event=schedule&created=%3E%3D$monday" \
               --jq '.workflow_runs[] | select(.status == "completed") | .id')
             for run in $prior; do
-              started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+              started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
                 --jq 'any(.jobs[].steps[]?; (.name == "Dispatch releases" or .name == "🚀 Dispatch releases")
                   and .conclusion != "skipped" and .started_at != null)')
               if [ "$started" = true ]; then dispatch=false; break; fi
             done
           fi
           echo "dispatch=$dispatch" >> "$GITHUB_OUTPUT"
-      - name: 🧑‍💻 Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        if: steps.due.outputs.dispatch == 'true'
-        with:
-          sparse-checkout: .github/actions/app-version
-          persist-credentials: false
-      - name: "🔎 Discover"
+      - name: 🔎 Discover
         id: discover
         if: steps.due.outputs.dispatch == 'true'
         env:
           TARGET: ${{ inputs.repository }}
-        shell: sh
+        shell: bash
         run: |
-          set -eu
-          organization="${GITHUB_REPOSITORY_OWNER}"
-          releases_file="${RUNNER_TEMP}/releases.tsv"
-          workflow_file="${RUNNER_TEMP}/workflow.yml"
-          : > "${releases_file}"
+          set -euo pipefail
+          # At most four runners, even for a week with no product changes.
+          batches=$(gh repo list "$GITHUB_REPOSITORY_OWNER" --limit 1000 --json nameWithOwner,isArchived,isFork,defaultBranchRef |
+            jq -ce '[.[] | select(.isArchived == false and .isFork == false and .defaultBranchRef != null)
+              | select(env.GITHUB_EVENT_NAME == "schedule" or env.TARGET == "*" or .nameWithOwner == (env.GITHUB_REPOSITORY_OWNER + "/" + env.TARGET))
+              | [.nameWithOwner, .defaultBranchRef.name]] | select(length > 0) |
+              to_entries | group_by(.key % 4) | map({repos: map(.value)})')
+          echo "batches=$batches" >> "$GITHUB_OUTPUT"
 
-          gh repo list "${organization}" --limit 1000 --json nameWithOwner,isArchived,isFork,defaultBranchRef \
-            --jq '.[] | select(.isArchived == false and .isFork == false and .defaultBranchRef != null) | [.nameWithOwner, .defaultBranchRef.name] | @tsv' > "$RUNNER_TEMP/repos"
-          test -s "$RUNNER_TEMP/repos"
-          while IFS="$(printf '\t')" read -r repository default_branch; do
-            if [ "$GITHUB_EVENT_NAME" != schedule ] && [ "$TARGET" != '*' ] && [ "$repository" != "$organization/$TARGET" ]; then
-              continue
-            fi
-            if ! workflow_paths=$(gh api "repos/${repository}/contents/.github/workflows?ref=${default_branch}" --jq '.[] | select(.type == "file") | select((.name | endswith(".yml")) or (.name | endswith(".yaml"))) | .path' 2>/dev/null); then
-              continue
-            fi
-
-            candidate=''
-            kind=other
-            while IFS= read -r workflow_path; do
-              [ -n "$workflow_path" ] || continue
-              case "$workflow_path" in
-                .github/workflows/windows-store.yml) kind=windows ;;
-                .github/workflows/distribution.yml) [ "$kind" = windows ] || kind=app ;;
-              esac
-              if ! gh api -H 'Accept: application/vnd.github.raw+json' "repos/$repository/contents/$workflow_path?ref=$default_branch" > "$workflow_file"; then
-                echo "::warning::Skipping $repository because $workflow_path could not be read."
-                continue 2
-              fi
-              grep -Eq '^[[:space:]]*# yuna-release:[[:space:]]*true[[:space:]]*$' "$workflow_file" || continue
-              if [ -n "$candidate" ]; then
-                echo "::warning::Skipping $repository because multiple release markers were found."
-                continue 2
-              fi
-              candidate=$workflow_path
-            done <<EOF
-          $workflow_paths
-          EOF
-            [ -n "$candidate" ] || continue
-            printf '%s\t%s\t%s\t%s\n' "$repository" "$default_branch" "$candidate" "$kind" >> "$releases_file"
-          done < "$RUNNER_TEMP/repos"
-          if [ ! -s "$releases_file" ]; then
-            echo "::error::No matching repository with one stable release workflow."
-            exit 1
-          fi
-
+  release:
+    name: 🚀 Release checks · ${{ matrix.repos[0][0] }}
+    needs: plan
+    if: needs.plan.outputs.batches != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.batches) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: 🧑‍💻 Checkout release policy
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          sparse-checkout: .github/actions/app-version
+          persist-credentials: false
       - name: 🚀 Dispatch releases
         id: dispatch
-        if: steps.due.outputs.dispatch == 'true'
         env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+          REPOS: ${{ toJSON(matrix.repos) }}
           DRY_RUN: ${{ inputs.dry_run }}
-        shell: sh
+          TARGET: ${{ inputs.repository }}
+        shell: bash
         run: |
-          set -eu
-          dry_run=true
-          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$DRY_RUN" = false ]; then dry_run=false; fi
-          releases_file="${RUNNER_TEMP}/releases.tsv"
+          set -euo pipefail
           policy="$GITHUB_WORKSPACE/.github/actions/app-version/changes.py"
           failures=0
-
-          : > "$RUNNER_TEMP/runs"
-          while IFS="$(printf '\t')" read -r repository default_branch workflow_path kind; do
-            workflow_file=${workflow_path##*/}
-            if ! latest_tag=$(python3 -I "$policy" --latest "$repository"); then
-              echo "::error::Cannot identify the last release for $repository."
-              failures=$((failures + 1))
-              continue
-            fi
-            release_changed=true
-            if [ -n "$latest_tag" ]; then
-              checkout=$(mktemp -d "$RUNNER_TEMP/release.XXXXXX")
-              if ! release_changed=$(
-                git clone --quiet --no-checkout --no-tags --filter=blob:none --depth=1 --branch "$default_branch" \
-                  -c 'credential.https://github.com.helper=!gh auth git-credential' "https://github.com/$repository.git" "$checkout" &&
-                cd "$checkout" &&
-                git fetch --quiet --filter=blob:none --depth=1 origin "refs/tags/$latest_tag:refs/tags/$latest_tag" &&
-                python3 -I "$policy" --release "$latest_tag"
-              ); then
-                echo "::error::Cannot compare $repository to $latest_tag."
-                failures=$((failures + 1))
-                release_changed=false
+          jq -er '.[] | @tsv' <<< "$REPOS" > "$RUNNER_TEMP/repos"
+          set +e
+          while read -r repo branch; do
+            (
+              set -e
+              git clone -q --no-checkout --no-tags --filter=blob:none --depth=1 --branch "$branch" \
+                -c 'credential.https://github.com.helper=!gh auth git-credential' "https://github.com/$repo.git" "$RUNNER_TEMP/$repo"
+              cd "$RUNNER_TEMP/$repo"
+              # Fetch the workflow blobs in one request. A lazy grep can fetch each file separately.
+              git sparse-checkout set --no-cone '/.github/workflows/*'
+              git read-tree -mu HEAD
+              matches=$(git grep -lE '^[[:space:]]*# yuna-release:[[:space:]]*true[[:space:]]*$' HEAD \
+                -- ':(glob).github/workflows/*.yml' ':(glob).github/workflows/*.yaml' || test "$?" = 1)
+              if [[ -z "$matches" ]]; then
+                [[ "$GITHUB_EVENT_NAME" == schedule || "$TARGET" == "*" ]] && exit 0
+                echo "::error::$repo has no stable release workflow"
+                exit 1
               fi
-              rm -rf "$checkout"
+              if [[ "$matches" == *$'\n'* ]]; then
+                echo "::error::$repo has multiple stable release workflows"
+                exit 1
+              fi
+              tag=$(python3 -I "$policy" --latest "$repo")
+              if [[ -n "$tag" ]]; then
+                git fetch -q --filter=blob:none --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+              fi
+              changed=$(python3 -I "$policy" --release "$tag")
+              echo "$repo: latest_tag=$tag release_changed=$changed"
+              [[ "$changed" == true ]] || exit 0
+              if [[ "$GITHUB_EVENT_NAME" != schedule && "$DRY_RUN" != false ]]; then
+                echo "Would dispatch $repo at $branch."
+                exit 0
+              fi
+              workflow="${matches##*/}"
+              [[ "$workflow" =~ ^[a-zA-Z0-9._-]+\.ya?ml$ ]]
+              id=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' "repos/$repo/actions/workflows/$workflow/dispatches" \
+                -f ref="$branch" --jq .workflow_run_id)
+              [[ "$id" =~ ^[1-9][0-9]*$ ]]
+              echo "https://github.com/$repo/actions/runs/$id"
+              if git cat-file -e HEAD:.github/workflows/windows-store.yml 2>/dev/null; then
+                jq -cn --arg repo "$repo" --arg tag "$tag" --argjson id "$id" \
+                  '{repo:$repo,previous:$tag,id:$id}' >> "$RUNNER_TEMP/windows.jsonl"
+              fi
+            )
+            result=$?
+            if (( result != 0 )); then
+              echo "::error::Release check failed for $repo"
+              failures=1
             fi
-
-            printf 'repository=%s\n' "${repository}"
-            printf 'latest_tag=%s\n' "${latest_tag:-none}"
-            printf 'release_changed=%s\n' "${release_changed}"
-
-            [ "$release_changed" = true ] || continue
-            if [ "${dry_run}" = "true" ]; then
-              echo "Would dispatch ${repository}:${workflow_file}@${default_branch}."
-            elif id=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' "repos/$repository/actions/workflows/$workflow_file/dispatches" \
-                -f ref="$default_branch" --jq .workflow_run_id) && [ -n "$id" ] && [ "$id" != null ]; then
-              echo "Dispatched ${repository}:${workflow_file}@${default_branch}."
-              jq -cn --arg repo "$repository" --arg tag "${latest_tag:-none}" --argjson id "$id" --arg kind "$kind" \
-                '[$repo, $tag, $id, $kind]' >> "$RUNNER_TEMP/runs"
-            else
-              echo "Could not dispatch ${repository}:${workflow_file}@${default_branch}." >&2
-              failures=$((failures + 1))
-            fi
-          done < "${releases_file}"
-
-          echo "runs=$(jq -sc . "$RUNNER_TEMP/runs")" >> "$GITHUB_OUTPUT"
-          test "${failures}" -eq 0
-
-  distribute:
-    name: 📤 Homebrew and Microsoft Store
-    needs: release
-    permissions:
-      contents: read
-    if: "!cancelled() && needs.release.outputs.runs != '' && needs.release.outputs.runs != '[]'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    steps:
-      - name: 🧑‍💻 Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        continue-on-error: true
+          done < "$RUNNER_TEMP/repos"
+          exit "$failures"
+      - name: 🧾 Record exact Windows dispatches
+        if: "!cancelled() && github.event_name == 'schedule' && github.run_attempt == 1"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          repository: YunaBraska/homebrew-tap
-          persist-credentials: false
-          sparse-checkout: |
-            Casks
-            Formula
-      - id: notify
-        name: 🚀 Sync Homebrew on publication and submit successful Monday packages to Microsoft
-        shell: sh
-        env:
-          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
-          RUNS: ${{ needs.release.outputs.runs }}
-        run: |
-          set -eu
-          failed=0
-          git grep -h -E '^[[:space:]]*# yuna-release:' -- Casks Formula |
-            awk '{print $3}' | sort -u > "$RUNNER_TEMP/packages"
-          if [ ! -s "$RUNNER_TEMP/packages" ]; then
-            echo "::error::Homebrew tap unavailable. Continuing with Microsoft Store releases."
-            failed=1
-          fi
-          printf '%s' "$RUNS" | jq -r --rawfile packages "$RUNNER_TEMP/packages" \
-            --arg trigger "$GITHUB_EVENT_NAME:$GITHUB_RUN_ATTEMPT" '
-            .[] | .[0] as $repo |
-            ($packages | split("\n") | index($repo) != null) as $tap |
-            select($tap or .[3] == "app" or .[3] == "windows") |
-            .[:3] + [$tap, ($trigger == "schedule:1" and .[3] == "windows")] | @tsv' > "$RUNNER_TEMP/pending"
-          while [ -s "$RUNNER_TEMP/pending" ]; do
-            : > "$RUNNER_TEMP/next"
-            sync=false
-            while read -r repo previous id tap store; do
-              run=$(gh api "repos/$repo/actions/runs/$id" --jq '(.conclusion // "pending") + ":" + .head_sha')
-              tag=$(gh release list --repo "$repo" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // "none"')
-              if [ "$tag" != none ] && [ "$tag" != "$previous" ]; then
-                if [ "$tap" = true ]; then sync=true; tap=false; fi
-              elif [ "${run%%:*}" != pending ]; then
-                if [ "${run%%:*}" != success ]; then
-                  echo "::error::$repo did not publish (${run%%:*}): https://github.com/$repo/actions/runs/$id"
-                  failed=1
-                fi
-                continue
-              fi
-
-              # The independently verified MSIX may finish after the public downloads.
-              if [ "${run%%:*}" = pending ]; then
-                if [ "$tag" = none ] || [ "$tag" = "$previous" ] || [ "$store" = true ]; then
-                  echo "$repo $previous $id $tap $store" >> "$RUNNER_TEMP/next"
-                fi
-                continue
-              fi
-              [ "$store" = true ] || continue
-              case "${run%%:*}" in success|failure) ;; *) continue ;; esac
-              published=$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" \
-                --jq '[.jobs[] | select(.conclusion == "success") | .name] |
-                  any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))')
-              if [ "$published" != true ]; then
-                echo "::error::Missing verified MSIX for $repo: https://github.com/$repo/actions/runs/$id"
-                failed=1
-                continue
-              fi
-              sha=$(gh api "repos/$repo/commits/$tag" --jq .sha)
-              if [ "$sha" != "${run#*:}" ] || ! gh workflow run store-submission.yml --repo "$GITHUB_REPOSITORY" --ref main \
-                -f product="${repo#*/}" -f platform=WINDOWS -f version="$tag" -f submit=true; then
-                echo "::error::Check the Microsoft Store handoff for $repo $tag (run $id)."
-                failed=1
-              fi
-            done < "$RUNNER_TEMP/pending"
-            if [ "$sync" = true ]; then
-              gh workflow run update.yml --repo YunaBraska/homebrew-tap --ref main -f dry_run=false || failed=1
-            fi
-            mv "$RUNNER_TEMP/next" "$RUNNER_TEMP/pending"
-            if [ -s "$RUNNER_TEMP/pending" ]; then sleep 60; fi
-          done
-          exit "$failed"
-
-  scoop:
-    name: 🪣 Scoop
-    needs: [release, distribute]
-    if: ${{ !cancelled() && contains(needs.release.outputs.runs, '"windows"') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    env:
-      GH_REPO: YunaBraska/scoop-bucket
-    steps:
-      - name: 🧑‍💻 Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          repository: ${{ env.GH_REPO }}
-          ref: main
-          persist-credentials: false
-      - id: scoop
-        name: 🔍 Resolve declared Windows archives from stable releases
-        shell: sh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUNS: ${{ needs.release.outputs.runs }}
-        run: |
-          python3 -I - <<'PY'
-          import json, os, re, subprocess
-          from datetime import date
-          from pathlib import Path
-
-          def version(tag):
-              value = date(*map(int, tag.split(".")))
-              if tag != f"{value.year}.{value.month}.{value.day}":
-                  raise ValueError(f"Invalid release date: {tag}")
-              return value
-
-          targets = {repo for repo, _, _, kind in json.loads(os.environ["RUNS"]) if kind == "windows"}
-          for path in sorted(Path("bucket").glob("*.json")):
-              package = json.loads(path.read_text())
-              source = package["checkver"]["github"]
-              repo = source.removeprefix("https://github.com/")
-              if repo not in targets:
-                  continue
-              release = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/releases/latest"]))
-              old, tag = package["version"], release["tag_name"]
-              entry = package["architecture"]["64bit"]
-              template = package["autoupdate"]["architecture"]["64bit"]["url"]
-              if not template.startswith(source + "/releases/download/$version/") or entry["url"] != template.replace("$version", old):
-                  raise ValueError(f"{path}: inconsistent archive template")
-              url = template.replace("$version", tag)
-              digest, = (a["digest"] for a in release["assets"] if a["browser_download_url"] == url and a["state"] == "uploaded")
-              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-                  raise ValueError(f"{path}: missing SHA256 for {url}")
-              if old == tag and digest == "sha256:" + entry["hash"]:
-                  continue
-              if version(tag) <= version(old) or release["author"]["login"] != "nanonative-release-publisher[bot]":
-                  raise ValueError(f"{path}: unexpected release {tag} or changed archive")
-              package["version"] = tag
-              entry.update(url=url, hash=digest[7:])
-              path.write_text(json.dumps(package, indent=4, ensure_ascii=False) + "\n")
-          PY
-      - id: submit_scoop
-        name: 🚀 Merge only the exact bucket revision installed and tested on Windows
-        shell: sh
-        env:
-          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
-        run: |
-          set -eu
-          git diff --check
-          if git diff --quiet -- bucket; then exit 0; fi
-          base=$(git rev-parse HEAD)
-          git add -- bucket
-          tree=$(git write-tree)
-          branch="bot/scoop-$tree"
-          title='chore: update Scoop packages from stable releases'
-          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
-            git fetch --depth=2 origin "$branch"
-            test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree"
-            test "$(git show -s --format=%P FETCH_HEAD)" = "$base"
-            head=$(git rev-parse FETCH_HEAD)
-          else
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$title"
-            head=$(git rev-parse HEAD)
-            git -c 'credential.https://github.com.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
-          fi
-          pr=$(gh pr list --base main --head "$branch" --json number,isCrossRepository --jq 'map(select(.isCrossRepository == false))[0].number')
-          if [ -z "$pr" ]; then
-            pr=$(gh pr create --draft --head "$branch" --base main --title "$title" --body 'Verify the pinned downloads by installing, starting and removing the apps on Windows.')
-          fi
-          echo "Checking $pr at $head"
-          while :; do
-            state=$(gh pr view "$pr" --json baseRefOid,headRefOid,isCrossRepository,state,isDraft,mergeStateStatus,statusCheckRollup)
-            echo "$state" | jq -e --arg head "$head" --arg base "$base" '
-              .state == "OPEN" and .isCrossRepository == false and .headRefOid == $head and .baseRefOid == $base and
-              all(.statusCheckRollup[]; .status != "COMPLETED" or .conclusion == "SUCCESS")' >/dev/null
-            if echo "$state" | jq -e 'any(.statusCheckRollup[]; .workflowName == "Validate Scoop packages" and .name == "Install and remove both apps") and
-                all(.statusCheckRollup[]; .conclusion == "SUCCESS")' >/dev/null; then
-              if echo "$state" | jq -e .isDraft >/dev/null; then
-                gh pr ready "$pr"
-              elif echo "$state" | jq -e '.mergeStateStatus == "CLEAN"' >/dev/null; then
-                gh pr merge "$pr" --squash --match-head-commit "$head"
-                test "$(gh pr view "$pr" --json state --jq .state)" = MERGED
-                break
-              fi
-            fi
-            sleep 20
-          done
+          name: windows-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/windows.jsonl
+          if-no-files-found: ignore
+          retention-days: 2

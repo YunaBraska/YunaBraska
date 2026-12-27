@@ -104,7 +104,10 @@ The first release and explicit manual `force` do not need a product diff. Branch
 - This is an input check, not a byte comparison. Changes inside mixed build or source files can still qualify.
   When introducing a new product input, verify it in the shared release tests. Never add a caller-specific filter.
 
-PR checks and snapshots have separate triggers. Preview the batch with **Weekly Releases** and `dry_run` enabled.
+PR checks and snapshots have separate triggers. Preview with **Weekly Releases** and `dry_run`.
+The matrix spreads repositories across at most four runners. A bad comparison fails
+its batch after the other repositories have been checked. Never retry the entire
+batch after a partial dispatch. Preview the affected product first.
 
 ## Homebrew updates
 
@@ -113,11 +116,8 @@ To publish a single product through the same pipeline, run
 on main with the exact repository name, for example `podlord`. Preview first,
 then turn off `dry_run` to dispatch. The literal `*` selects the whole batch.
 
-One Linux job watches apps with a distribution workflow and registered tap
-packages once per minute. Failed first releases are reported with the run URL
-even before a cask exists. The other products continue. For products listed
-in the tap, it starts the tap updater as soon as new stable releases appear.
-The tap also reconciles direct releases and missed notifications at 20:37 UTC.
+The tap checks stable packages at 11:47, 14:47 and 17:47 UTC on Mondays
+and at 20:37 UTC daily. No runner waits for a product build.
 
 The tap is the only writer. Its scoped token creates a content-addressed update
 branch and a PR. The updater calls the normal formula CI read-only on the exact
@@ -126,7 +126,7 @@ It never imports the central bot credential or waits for Monday maintenance.
 
 ## Scoop updates
 
-After the release watch, Weekly Releases reconciles the dispatched Windows
+Monday distribution reconciles the dispatched Windows
 products with their existing `scoop-bucket` manifests. Only a newer date from
 the release publisher and the declared ZIP with a GitHub SHA-256 are eligible.
 An unchanged package needs no PR. The central bot merges a manifest update only
@@ -136,13 +136,14 @@ review and Scoop do not wait for each other's approval.
 
 ## Microsoft Store updates
 
-On the first attempt of a scheduled Monday run, apps with `windows-store.yml` also
-trigger [Microsoft Store submission](GITHUB_RELEASES.md#send-an-existing-release-to-a-store).
-The dispatcher checks the publication job, the installed MSIX test and the
-tag commit independently of unrelated channels. Cancelled runs are ineligible. The separate Store run reports the
-submission result. A manual dispatch or rerun never automatically submits.
-If the four-hour watch expires, the build continues. Check Partner Center and
-the Store run before submitting a missed update manually.
+The first scheduled dispatch records Windows run IDs and previous tags for two days.
+[Monday distribution](.github/workflows/weekly-distribution.yml) checks today's
+records at 11:47, 14:47, 17:47 and 20:47 UTC. Pending releases wait for the next slot.
+Only a new tag on the original commit with successful publication and installed MSIX
+jobs can trigger [Store submission](GITHUB_RELEASES.md#send-an-existing-release-to-a-store).
+Manual dispatches, cancellations and reruns do not authorize a submission.
+After a missed slot or a failed submission check Partner Center and the Store
+workflow before retrying manually.
 
 ## Homebrew asset contract
 
