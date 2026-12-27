@@ -31,7 +31,7 @@ Snapshots never create GitHub tags, GitHub releases, Sparkle feeds, or Homebrew 
 
 Use the [shared app publisher](GITHUB_RELEASES.md#app-publication) for releases. Builds and uploads use read access to repository contents. Only the final release job creates a short-lived write token.
 
-The publisher regression runs the actual publication shell against a simulated GitHub CLI boundary, including credential rejection and upload cleanup. Run it with `python3 -m unittest discover -s .github/scripts/python/test -p swift_releaseTest.py -v`. It does not validate the value, expiry or access of a repository secret. Credential rotation remains the repository owner's responsibility.
+The publisher regression runs the publisher step with its configured interpreter against a simulated GitHub CLI. It checks credentials, retries and upload cleanup. Run it with `python3 -m unittest discover -s .github/scripts/python/test -p swift_releaseTest.py -v`. It does not validate the value, expiry or access of a repository secret. Credential rotation remains the repository owner's responsibility.
 
 ## Reuse
 

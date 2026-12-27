@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -144,7 +145,7 @@ class SigningScopeTest(unittest.TestCase):
 REVISION = "a" * 40
 VERSION = "2026.11.16"
 
-# GitHub is the external boundary. Execute the real publisher shell, including
+# GitHub is the external boundary. Execute the real publisher step, including
 # its credential selection and cleanup, against a small stateful gh substitute.
 GH = r'''
 import hashlib, json, os, pathlib, sys
@@ -164,13 +165,23 @@ if args[:2] == ["release", "view"]:
         finish()
     finish(1, "HTTP 404: release not found")
 if args[0] == "api":
-    finish(0 if state["tag"] else 1)
+    if "/releases?" in args[1]:
+        assert "--paginate" in args and state["version"] in args[-1]
+        if state["existing"]:
+            print(str(state["draft"]).lower())
+        finish()
+    if state["tag_error"]:
+        finish(1, "Tag lookup failed")
+    assert "matching-refs" in args[1]
+    if state["tag"]:
+        print("refs/tags/" + state["version"])
+    finish()
 if token != state["accepted_token"]:
     finish(1, "HTTP 403: Resource not accessible by integration")
 if args[:2] == ["release", "create"]:
-    assert args[2] == "2026.11.16"
+    assert args[2] == state["version"]
     assert args[args.index("--target") + 1] == "a" * 40
-    assert args[args.index("--title") + 1] == "2026.11.16"
+    assert args[args.index("--title") + 1] == state["version"]
     assert "--draft" in args
     state["draft"] = True
     state["tag"] = True
@@ -188,6 +199,8 @@ elif args[:2] == ["release", "edit"]:
     assert (state["uploaded"] or not state["assets"]) and "--draft=false" in args
     state["published"] = True
     state["draft"] = False
+    if state["lost_reply"]:
+        finish(1, "Connection closed after publication")
 elif args[:2] == ["release", "delete"]:
     state["draft"] = False
     if "--cleanup-tag" in args:
@@ -251,7 +264,8 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertNotIn("skip-token-revoke", release)
 
     def publish(self, custom_token=None, historical=False, fail_upload=False, existing_tag=False, version=VERSION,
-                assets=True, notes_file="", notes_prefix="", corrupt=False, destination="app.dmg", length=15):
+                assets=True, notes_file="", notes_prefix="", corrupt=False, destination="app.dmg", length=15,
+                existing="", tag_error=False, lost_reply=False):
         workflow = "wc_github_create_release.yml" if custom_token is None else "wc_app_delivery.yml"
         caller = (ROOT / ".github/workflows" / workflow).read_text()
         publication = caller.split("uses: $/.github/actions/github-release\n", 1)[1]
@@ -301,10 +315,14 @@ class CanonicalReleaseTest(unittest.TestCase):
             state_file = directory / "state.json"
             state_file.write_text(json.dumps({
                 "accepted_token": "publisher-token" if historical else "github-token",
-                "tag": existing_tag, "draft": False, "published": False,
+                "tag": existing_tag, "draft": existing == "draft", "published": existing == "public",
+                "existing": existing, "version": version, "tag_error": tag_error, "lost_reply": lost_reply,
                 "uploaded": False, "calls": [], "fail_upload": fail_upload, "assets": assets, "corrupt": corrupt,
             }))
-            result = subprocess.run(["/bin/sh", "-c", render(script)], cwd=directory,
+            entrypoint = directory / "publish.py"
+            entrypoint.write_text(script)
+            shell = step.split("      shell: ", 1)[1].splitlines()[0]
+            result = subprocess.run(shlex.split(shell.format(entrypoint.name)), cwd=directory,
                                     env=environment, text=True, capture_output=True, timeout=10)
             state = json.loads(state_file.read_text())
         self.assertNotIn("publisher-token", result.stdout + result.stderr)
@@ -358,6 +376,19 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertEqual(state["calls"][-1]["token"], "publisher-token")
         self.assertNotIn("--cleanup-tag", state["calls"][-1]["args"])
 
+    def test_only_a_published_release_counts_as_a_successful_retry(self):
+        for existing in ("draft", "public"):
+            with self.subTest(existing=existing):
+                result, state = self.publish(existing=existing)
+                self.assertEqual(result.returncode == 0, existing == "public")
+                self.assertEqual(len(state["calls"]), 1)
+                self.assertIn("/releases?", state["calls"][0]["args"][1])
+
+    def test_unknown_tag_ownership_stops_before_creating_a_draft(self):
+        result, state = self.publish(tag_error=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(c["args"][:2] == ["release", "create"] for c in state["calls"]))
+
     def test_snapshot_never_creates_a_github_release(self):
         for version in ("2026.011.16", "2026.11.16-SNAPSHOT", "2026.11.16-snapshot.1", "2026.11.16\ninvalid"):
             with self.subTest(version=version):
@@ -365,8 +396,18 @@ class CanonicalReleaseTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(state["calls"], [])
 
+    def test_ambiguous_publish_result_never_deletes_the_release(self):
+        result, state = self.publish(lost_reply=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["calls"][-1]["args"][:2], ["release", "edit"])
+
+    def test_notes_must_stay_inside_the_artifact(self):
+        result, state = self.publish(notes_file="../outside.md")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["calls"], [])
+
     def test_release_notes_are_not_uploaded_as_a_download(self):
-        result, state = self.publish(notes_file="notes.md")
+        result, state = self.publish(notes_file="./notes.md")
         self.assertEqual(result.returncode, 0, result.stderr)
         upload, = [call for call in state["calls"] if call["args"][:2] == ["release", "upload"]]
         self.assertNotIn("dist/notes.md", upload["args"])

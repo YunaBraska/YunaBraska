@@ -5,12 +5,9 @@ on:
     inputs:
       artifact_name:
         description: Artifact containing the release files.
-        required: false
-        default: ''
         type: string
       artifact_path:
         description: Directory where the release artifact is unpacked.
-        required: false
         default: dist
         type: string
       commit_sha:
@@ -19,18 +16,12 @@ on:
         type: string
       release_notes_file:
         description: Optional notes file inside the release artifact.
-        required: false
-        default: ''
         type: string
       release_notes_prefix:
         description: Optional text prepended to automatically generated release notes.
-        required: false
-        default: ''
         type: string
       run_id:
         description: Build run owning the artifact.
-        required: false
-        default: ''
         type: string
       version:
         description: SemVer tag and release name.
