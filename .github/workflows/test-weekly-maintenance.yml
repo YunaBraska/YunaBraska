@@ -15,6 +15,8 @@ on:
       - .github/scripts/python/test/package_deliveryTest.py
       - .github/workflows/weekly-maintenance.yml
       - .github/workflows/weekly-releases.yml
+      - .github/workflows/weekly-distribution.yml
+      - .github/workflows/store-submission.yml
       - .github/scripts/python/test/weekly_releaseTest.py
       - .github/workflows/wc_app_dependencies.yml
       - .github/scripts/app-dependencies.py

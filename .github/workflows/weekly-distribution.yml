@@ -1,0 +1,196 @@
+name: 📤 CD · Monday distribution
+
+on:
+  schedule:
+    - cron: '47 11,14,17,20 * * 1'
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency: monday-distribution
+
+jobs:
+  receipts:
+    name: 🧾 Read Monday dispatches
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runs: ${{ steps.lookup.outputs.runs }}
+    steps:
+      - name: 🔍 Only first-attempt scheduled releases on main
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ids=$(gh run list -w weekly-releases.yml --branch main --event schedule --created "$(date -u +%F)" \
+            --json databaseId,attempt,status --jq '.[] | select(.attempt == 1 and .status == "completed") | .databaseId')
+          for run in $ids; do
+            count=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts" --jq .total_count)
+            if (( count )); then
+              gh run download "$run" -p 'windows-*' -D "$run"
+            fi
+          done
+          shopt -s nullglob globstar
+          files=(**/windows.jsonl)
+          if (( ${#files[@]} )); then
+            runs=$(jq -ces 'unique' "${files[@]}")
+            echo "runs=$runs" >> "$GITHUB_OUTPUT"
+          fi
+
+  store:
+    name: 🪟 Microsoft · ${{ matrix.repo }}
+    needs: receipts
+    if: needs.receipts.outputs.runs != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.receipts.outputs.runs) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 🔍 Check one completed publication without waiting
+        id: notify
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ matrix.repo }}
+          PREVIOUS: ${{ matrix.previous }}
+          ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          [[ "$REPO" =~ ^YunaBraska/[a-zA-Z0-9._-]+$ && "$ID" =~ ^[0-9]+$ ]]
+          info=$(gh api "repos/$REPO/actions/runs/$ID")
+          jq -e '.event == "workflow_dispatch" and .head_branch == "main" and .run_attempt == 1' <<< "$info" >/dev/null
+          state=$(jq -r '.conclusion // "pending"' <<< "$info")
+          echo "https://github.com/$REPO/actions/runs/$ID: $state"
+          [[ "$state" == success || "$state" == failure ]] || exit 0
+          tag=$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -z "$tag" || "$tag" == "$PREVIOUS" ]]; then
+            test "$state" = success
+            exit 0
+          fi
+          project="${REPO#*/}"
+          [[ "$tag" =~ ^20[0-9]{2}\.[1-9][0-9]?\.[1-9][0-9]?$ ]]
+          test "$(gh api "repos/$REPO/commits/$tag" --jq .sha)" = "$(jq -r .head_sha <<< "$info")"
+          gh api "repos/$REPO/actions/runs/$ID/jobs?per_page=100" | jq -e '
+            [.jobs[] | select(.conclusion == "success") | .name] |
+            any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))'
+          prior=$(gh run list -w store-submission.yml --branch main --created "$(date -u +%F)" \
+            --limit 100 --json displayTitle --jq '.[].displayTitle')
+          if grep -Fxq "🚀 Submit · $project · WINDOWS · $tag" <<< "$prior"; then
+            echo "Already requested. Check Partner Center before any manual retry."
+            exit 0
+          fi
+          gh workflow run store-submission.yml --ref main \
+            -f product="$project" -f platform=WINDOWS -f version="$tag" -f submit=true -f source_run="$ID"
+
+  scoop:
+    name: 🪣 Scoop
+    needs: receipts
+    if: needs.receipts.outputs.runs != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      GH_REPO: YunaBraska/scoop-bucket
+    steps:
+      - name: 🧑‍💻 Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: ${{ env.GH_REPO }}
+          ref: main
+          persist-credentials: false
+      - id: scoop
+        name: 🔍 Resolve declared Windows archives from stable releases
+        shell: sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: ${{ needs.receipts.outputs.runs }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, re, subprocess
+          from datetime import date
+          from pathlib import Path
+
+          def version(tag):
+              value = date(*map(int, tag.split(".")))
+              if tag != f"{value.year}.{value.month}.{value.day}":
+                  raise ValueError(f"Invalid release date: {tag}")
+              return value
+
+          targets = {item["repo"] for item in json.loads(os.environ["RUNS"])}
+          for path in sorted(Path("bucket").glob("*.json")):
+              package = json.loads(path.read_text())
+              source = package["checkver"]["github"]
+              repo = source.removeprefix("https://github.com/")
+              if repo not in targets:
+                  continue
+              release = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/releases/latest"]))
+              old, tag = package["version"], release["tag_name"]
+              entry = package["architecture"]["64bit"]
+              template = package["autoupdate"]["architecture"]["64bit"]["url"]
+              if not template.startswith(source + "/releases/download/$version/") or entry["url"] != template.replace("$version", old):
+                  raise ValueError(f"{path}: inconsistent archive template")
+              url = template.replace("$version", tag)
+              digest, = (a["digest"] for a in release["assets"] if a["browser_download_url"] == url and a["state"] == "uploaded")
+              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                  raise ValueError(f"{path}: missing SHA256 for {url}")
+              if old == tag and digest == "sha256:" + entry["hash"]:
+                  continue
+              if version(tag) <= version(old) or release["author"]["login"] != "nanonative-release-publisher[bot]":
+                  raise ValueError(f"{path}: unexpected release {tag} or changed archive")
+              package["version"] = tag
+              entry.update(url=url, hash=digest[7:])
+              path.write_text(json.dumps(package, indent=4, ensure_ascii=False) + "\n")
+          PY
+      - id: submit_scoop
+        name: 🚀 Merge only the exact bucket revision installed and tested on Windows
+        shell: sh
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          set -eu
+          git diff --check
+          if git diff --quiet -- bucket; then exit 0; fi
+          base=$(git rev-parse HEAD)
+          git add -- bucket
+          tree=$(git write-tree)
+          branch="bot/scoop-$tree"
+          title='chore: update Scoop packages from stable releases'
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            git fetch --depth=2 origin "$branch"
+            test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree"
+            test "$(git show -s --format=%P FETCH_HEAD)" = "$base"
+            head=$(git rev-parse FETCH_HEAD)
+          else
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$title"
+            head=$(git rev-parse HEAD)
+            git -c 'credential.https://github.com.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+          fi
+          pr=$(gh pr list --base main --head "$branch" --json number,isCrossRepository --jq 'map(select(.isCrossRepository == false))[0].number')
+          if [ -z "$pr" ]; then
+            pr=$(gh pr create --draft --head "$branch" --base main --title "$title" --body 'Verify the pinned downloads by installing, starting and removing the apps on Windows.')
+          fi
+          echo "Checking $pr at $head"
+          while :; do
+            state=$(gh pr view "$pr" --json baseRefOid,headRefOid,isCrossRepository,state,isDraft,mergeStateStatus,statusCheckRollup)
+            echo "$state" | jq -e --arg head "$head" --arg base "$base" '
+              .state == "OPEN" and .isCrossRepository == false and .headRefOid == $head and .baseRefOid == $base and
+              all(.statusCheckRollup[]; .status != "COMPLETED" or .conclusion == "SUCCESS")' >/dev/null
+            if echo "$state" | jq -e 'any(.statusCheckRollup[]; .workflowName == "Validate Scoop packages" and .name == "Install and remove both apps") and
+                all(.statusCheckRollup[]; .conclusion == "SUCCESS")' >/dev/null; then
+              if echo "$state" | jq -e .isDraft >/dev/null; then
+                gh pr ready "$pr"
+              elif echo "$state" | jq -e '.mergeStateStatus == "CLEAN"' >/dev/null; then
+                gh pr merge "$pr" --squash --match-head-commit "$head"
+                test "$(gh pr view "$pr" --json state --jq .state)" = MERGED
+                break
+              fi
+            fi
+            sleep 20
+          done

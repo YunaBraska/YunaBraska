@@ -21,6 +21,9 @@ on:
       apple_build:
         description: Selected Apple build number for submission, optional for preview
         type: string
+      source_run:
+        description: Restrict the Windows package to this exact release run
+        type: string
       submit:
         description: Send this update to the store for review
         type: boolean
@@ -52,6 +55,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.BOT_TOKEN }}
           PRODUCT: ${{ inputs.product }}
+          SOURCE_RUN: ${{ inputs.source_run }}
           VERSION: ${{ inputs.version }}
           PLATFORM: ${{ inputs.platform }}
         run: |
@@ -75,6 +79,7 @@ jobs:
                | select(.workflow_run.id as $id | $runs | index($id))]
               | if length == 1 then .[0] | [.id, .workflow_run.id] | @tsv else error("Expected one unexpired stable MSIX artifact") end')
             read -r artifact run <<< "$id"
+            [[ -z "$SOURCE_RUN" || "$SOURCE_RUN" == "$run" ]]
             gh api "$repo/actions/runs/$run/jobs?per_page=100" | jq -e '[.jobs[] | select(.conclusion == "success") | .name] |
                   any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))'
             printf 'artifact=%s\nrun=%s\nproduct=%s\nidentity=%s\n' "$artifact" "$run" "$product" "$identity" >> "$GITHUB_OUTPUT"
