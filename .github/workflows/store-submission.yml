@@ -24,6 +24,9 @@ on:
       source_run:
         description: Restrict the Windows package to this exact release run
         type: string
+      source_artifact:
+        description: Expected MSIX artifact ID from the weekly release.
+        type: string
       submit:
         description: Send this update to the store for review
         type: boolean
@@ -56,6 +59,7 @@ jobs:
           GH_TOKEN: ${{ secrets.BOT_TOKEN }}
           PRODUCT: ${{ inputs.product }}
           SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_ARTIFACT: ${{ inputs.source_artifact }}
           VERSION: ${{ inputs.version }}
           PLATFORM: ${{ inputs.platform }}
         run: |
@@ -76,10 +80,11 @@ jobs:
             runs=$(gh api "$repo/actions/workflows/release.yml/runs?branch=main&event=workflow_dispatch&status=completed&head_sha=$sha&per_page=100" --jq '.workflow_runs | map(select(.conclusion == "success" or .conclusion == "failure") | .id)')
             id=$(gh api "$repo/actions/artifacts?name=$name" | jq -er --argjson runs "$runs" --arg sha "$sha" '
               [.artifacts[] | select(.expired == false and .workflow_run.head_sha == $sha)
+               | select(env.SOURCE_RUN == "" or (.workflow_run.id | tostring) == env.SOURCE_RUN)
+               | select(env.SOURCE_ARTIFACT == "" or (.id | tostring) == env.SOURCE_ARTIFACT)
                | select(.workflow_run.id as $id | $runs | index($id))]
               | if length == 1 then .[0] | [.id, .workflow_run.id] | @tsv else error("Expected one unexpired stable MSIX artifact") end')
             read -r artifact run <<< "$id"
-            [[ -z "$SOURCE_RUN" || "$SOURCE_RUN" == "$run" ]]
             gh api "$repo/actions/runs/$run/jobs?per_page=100" | jq -e '[.jobs[] | select(.conclusion == "success") | .name] |
                   any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))'
             printf 'artifact=%s\nrun=%s\nproduct=%s\nidentity=%s\n' "$artifact" "$run" "$product" "$identity" >> "$GITHUB_OUTPUT"
@@ -152,9 +157,17 @@ jobs:
             if ($identity.Name -cne $env:IDENTITY -or $identity.Version -ne "$env:VERSION.0" -or $identity.ProcessorArchitecture -ne 'x64') {
               throw 'Wrong product, version or architecture.'
             }
-            Write-Host "Verified $env:IDENTITY $env:VERSION"
+            "$env:IDENTITY $env:VERSION" | Set-Content "$env:RUNNER_TEMP/msix-request.txt"
             "path=$($files[0].FullName)" >> $env:GITHUB_OUTPUT
           } finally { $zip.Dispose() }
+      - name: 🧾 Record the checked MSIX before contacting Partner Center
+        if: inputs.submit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: msix-request-${{ inputs.product }}-${{ needs.release.outputs.artifact }}
+          path: ${{ runner.temp }}/msix-request.txt
+          retention-days: 2
+          if-no-files-found: error
       - name: 🧰 Set up Microsoft Store publisher
         if: inputs.submit
         uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4

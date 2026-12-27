@@ -79,23 +79,24 @@ jobs:
           gh api "repos/$REPO/actions/runs/$ID/jobs?per_page=100" | jq -e '
             [.jobs[] | select(.conclusion == "success") | .name] |
             any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))'
-          prior=$(gh run list -w store-submission.yml --branch main --created "$(date -u +%F)" \
-            --limit 100 --json displayTitle --jq '.[].displayTitle')
-          if grep -Fxq "🚀 Submit · $project · WINDOWS · $tag" <<< "$prior"; then
-            echo "Already requested. Check Partner Center before any manual retry."
-            exit 0
-          fi
+          artifact=$(gh api "repos/$REPO/actions/runs/$ID/artifacts?name=microsoft-store-msix-$tag-x64" \
+            --jq '[.artifacts[] | select(.expired == false)] | if length == 1 then .[0].id else null end')
+          [[ "$artifact" =~ ^[1-9][0-9]*$ ]]
+          count=$(gh api "repos/$GH_REPO/actions/artifacts?name=msix-request-$project-$artifact" --jq .total_count)
+          [[ "$count" == 0 ]] || exit 0
           gh workflow run store-submission.yml --ref main \
-            -f product="$project" -f platform=WINDOWS -f version="$tag" -f submit=true -f source_run="$ID"
+            -f product="$project" -f platform=WINDOWS -f version="$tag" -f submit=true -f source_run="$ID" -f source_artifact="$artifact"
 
   scoop:
     name: 🪣 Scoop
     needs: receipts
     if: needs.receipts.outputs.runs != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    permissions:
-      contents: read
+    timeout-minutes: 5
+    outputs:
+      head: ${{ steps.submit_scoop.outputs.head }}
+      base: ${{ steps.submit_scoop.outputs.base }}
+      pr: ${{ steps.submit_scoop.outputs.pr }}
     env:
       GH_REPO: YunaBraska/scoop-bucket
     steps:
@@ -149,7 +150,7 @@ jobs:
               path.write_text(json.dumps(package, indent=4, ensure_ascii=False) + "\n")
           PY
       - id: submit_scoop
-        name: 🚀 Merge only the exact bucket revision installed and tested on Windows
+        name: 📦 Open a draft for the exact bucket revision
         shell: sh
         env:
           GH_TOKEN: ${{ secrets.BOT_TOKEN }}
@@ -176,21 +177,39 @@ jobs:
           if [ -z "$pr" ]; then
             pr=$(gh pr create --draft --head "$branch" --base main --title "$title" --body 'Verify the pinned downloads by installing, starting and removing the apps on Windows.')
           fi
-          echo "Checking $pr at $head"
-          while :; do
-            state=$(gh pr view "$pr" --json baseRefOid,headRefOid,isCrossRepository,state,isDraft,mergeStateStatus,statusCheckRollup)
-            echo "$state" | jq -e --arg head "$head" --arg base "$base" '
-              .state == "OPEN" and .isCrossRepository == false and .headRefOid == $head and .baseRefOid == $base and
-              all(.statusCheckRollup[]; .status != "COMPLETED" or .conclusion == "SUCCESS")' >/dev/null
-            if echo "$state" | jq -e 'any(.statusCheckRollup[]; .workflowName == "Validate Scoop packages" and .name == "Install and remove both apps") and
-                all(.statusCheckRollup[]; .conclusion == "SUCCESS")' >/dev/null; then
-              if echo "$state" | jq -e .isDraft >/dev/null; then
-                gh pr ready "$pr"
-              elif echo "$state" | jq -e '.mergeStateStatus == "CLEAN"' >/dev/null; then
-                gh pr merge "$pr" --squash --match-head-commit "$head"
-                test "$(gh pr view "$pr" --json state --jq .state)" = MERGED
-                break
-              fi
-            fi
-            sleep 20
-          done
+          printf 'head=%s\nbase=%s\npr=%s\n' "$head" "$base" "${pr##*/}" >> "$GITHUB_OUTPUT"
+
+  install:
+    name: 🪣 Test Scoop on Windows
+    needs: scoop
+    if: needs.scoop.outputs.head != ''
+    uses: YunaBraska/scoop-bucket/.github/workflows/validate.yml@30ca58870334420879b7177ae14cea9c4b272853
+    permissions:
+      contents: read
+    with:
+      revision: ${{ needs.scoop.outputs.head }}
+
+  merge:
+    name: 🪣 Merge tested packages
+    needs: [scoop, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: 🚀 Merge only the tested Scoop revision
+        id: merge_scoop
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+          GH_REPO: YunaBraska/scoop-bucket
+          HEAD_SHA: ${{ needs.scoop.outputs.head }}
+          BASE_SHA: ${{ needs.scoop.outputs.base }}
+          PR: ${{ needs.scoop.outputs.pr }}
+        run: |
+          set -euo pipefail
+          pr=$(gh pr view "$PR" --json state,isDraft,baseRefName,baseRefOid,headRefOid,isCrossRepository,statusCheckRollup)
+          jq -e '.state == "OPEN" and .baseRefName == "main" and .isCrossRepository == false and
+            .headRefOid == env.HEAD_SHA and .baseRefOid == env.BASE_SHA and
+            all(.statusCheckRollup[]; .status == "COMPLETED" and (.conclusion == "SUCCESS" or
+              (.conclusion == "SKIPPED" and .workflowName == "Validate Scoop packages")))' <<< "$pr" >/dev/null
+          if jq -e .isDraft <<< "$pr" >/dev/null; then gh pr ready "$PR"; fi
+          gh pr merge "$PR" --squash --match-head-commit "$HEAD_SHA"
+          test "$(gh pr view "$PR" --json state --jq .state)" = MERGED
