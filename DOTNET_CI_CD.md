@@ -19,7 +19,7 @@ flowchart LR
 | Weekly release with source changes | UTC `YYYY.M.D` | Tag, GitHub release, archives, and `SHA256SUMS`. |
 | Manual release | Same; `force` permits unchanged source | Same. |
 
-The latest tag is the newest reachable tag by creation time. Release detection ignores documentation, tests, examples, and `.github`; every other tracked source change releases. A version with a hyphen is a GitHub pre-release.
+Only [shared release inputs](AUTOMATION.md#stable-release-inputs) trigger automatic releases. A version with a hyphen is a GitHub pre-release.
 
 Snapshots never create GitHub tags, GitHub releases, Homebrew updates, or App Store packages. Their stable snapshot coordinate is intentionally reused; the current native archives are retained as one-day Actions artifacts for inspection. Stable tags are the only version source, so an old pre-release or a historical bad snapshot tag cannot change the next snapshot line.
 

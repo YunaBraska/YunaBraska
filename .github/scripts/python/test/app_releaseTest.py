@@ -94,6 +94,7 @@ class AppReleaseTest(unittest.TestCase):
         gh.write_text("""#!/bin/sh
 set -eu
 case "$2" in
+  list) printf '%s\\n' "$BASE" ;;
   repos/owner/app/releases*) printf '%s\\n' "$RELEASE" ;;
   repos/owner/app/git/matching-refs/tags/*) printf '%s\\n' "$TAG" ;;
   *) exit 2 ;;
@@ -116,7 +117,7 @@ exit "$STATUS"
         env = dict(os.environ, PATH=str(self.root / ".git") + os.pathsep + os.environ["PATH"],
                    GITHUB_REF="refs/heads/main", DEFAULT_BRANCH="main", GITHUB_REPOSITORY="owner/app",
                    GITHUB_SHA=self.git("rev-parse", "HEAD"), RELEASE_REQUEST=request,
-                   RELEASE="", TAG="", STATUS="0")
+                   BASE=self.git("tag", "--list", "2024.2.29"), RELEASE="", TAG="", STATUS="0")
         env.update(values)
         result = subprocess.run([sys.executable, VERSION], cwd=self.root, env=env, text=True, capture_output=True)
         if error:
@@ -143,6 +144,64 @@ exit "$STATUS"
         self.change("scripts/test-package.sh")
         self.change("scripts/package.sh")
         self.assertEqual(self.decide()["release"], "true")
+
+    def test_maintenance_is_not_a_release_even_across_many_commits(self):
+        self.git("tag", "2024.2.29")
+        for name in ("mvnw", "mvnw.cmd", ".mvn/wrapper/maven-wrapper.properties", "gradlew",
+                     "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", ".swift-version", "rust-toolchain.toml",
+                     "Tools/qt-version", "scripts/check.sh", "scripts/format.sh", "scripts/check_coverage.sh",
+                     "scripts/generate-doc-screenshots.sh", "snap/test-installed.sh", "cmake/DiscoverTests.cmake",
+                     "IssueLight/ReviewUITests/Login.swift", "app/src/test/java/Unit.java", "doc/manuals/logo.png",
+                     "test/example.ts", "src/index.spec.ts", "jest.config.js", "Makefile", "Brewfile"):
+            self.change(name)
+        self.assertEqual(self.decide()["release"], "false")
+        self.change("src/main/resources/templates/README.md")
+        self.assertEqual(self.decide()["release"], "true")
+
+    def test_release_inputs_behind_a_large_diff_and_a_revert(self):
+        self.git("tag", "2024.2.29")
+        for i in range(305):
+            (self.root / f"README-{i}.md").touch()
+        self.change("ui/i18n/sv.ts")
+        self.assertEqual(self.decide()["release"], "true")
+        self.git("rm", "-q", "ui/i18n/sv.ts")
+        self.git("commit", "-qm", "undo shipping change")
+        self.assertEqual(self.decide()["release"], "false")
+
+    def test_development_dependencies_do_not_ship_but_runtime_dependencies_do(self):
+        for name, manifest in [
+                ("pom.xml", '<project><properties><j>TEST</j><lib>PROD</lib></properties><dependencies>'
+                 '<dependency><version>${j}</version><scope>test</scope></dependency>'
+                 '<dependency><version>${lib}</version></dependency></dependencies></project>'),
+                ("package.json", '{"devDependencies":{"jest":"TEST"},"dependencies":{"lib":"PROD"}}'),
+                ("package-lock.json", '{"packages":{"":{"devDependencies":{"jest":"TEST"}},'
+                 '"node_modules/jest":{"dev":true,"version":"TEST"},"node_modules/lib":{"version":"PROD"}}}')]:
+            with self.subTest(name=name):
+                for test, prod, release in [("1", "1", None), ("2", "1", "false"), ("2", "2", "true")]:
+                    (self.root / name).write_text(manifest.replace("TEST", test).replace("PROD", prod))
+                    self.git("add", name)
+                    self.git("commit", "-qm", name)
+                    if release is not None:
+                        self.assertEqual(self.decide()["release"], release)
+                    self.git("tag", "-f", "2024.2.29")
+
+    def test_test_plugin_changes_are_ignored_but_shared_properties_are_not(self):
+        for tool, shared, expected in [("1", "1", None), ("2", "1", "false"), ("2", "2", "true")]:
+            (self.root / "pom.xml").write_text(f"""<project xmlns="http://maven.apache.org/POM/4.0.0">
+                <properties><tool>{tool}</tool><shared>{shared}</shared></properties>
+                <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>
+                <version>${{tool}}</version></plugin></plugins></build>
+                <dependencies><dependency><version>${{shared}}</version><scope>test</scope></dependency>
+                <dependency><version>${{shared}}</version></dependency></dependencies></project>""")
+            self.git("add", "pom.xml")
+            self.git("commit", "-qm", "dependencies")
+            if expected:
+                self.assertEqual(self.decide()["release"], expected)
+            self.git("tag", "-f", "2024.2.29")
+
+    def test_missing_release_ref_and_bad_baseline_never_authorize_publication(self):
+        self.decide(error=True, BASE="2026.1.1")
+        self.decide(error=True, BASE="HEAD")
 
     def test_shipping_inputs_and_invalid_historical_tags(self):
         self.git("tag", "2024.2.29")

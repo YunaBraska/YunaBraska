@@ -98,7 +98,13 @@ class PackageDelivery(unittest.TestCase):
             self.assertEqual("$/.github/actions/app-version",
                              next(s["uses"] for s in job["steps"] if s.get("id") == "date_info"))
 
-    def test_java_release_decision_respects_branch_tags_and_existing_upstream_versions(self):
+    def test_all_package_workflows_use_the_same_change_gate(self):
+        for kind, job in [("java", "plan"), ("node", "version"), ("dotnet", "mode")]:
+            step = next(s for s in jobs(kind + "_release")[job]["steps"] if s.get("id") == "impact")
+            self.assertEqual(step["uses"], "$/.github/actions/app-version/impact")
+            self.assertEqual(step["with"]["force"], "${{ inputs.force }}")
+
+    def test_java_upstream_version_cannot_bypass_the_gate_or_republish_a_tag(self):
         plan = jobs("java_release")["plan"]
         step = next(s for s in plan["steps"] if s.get("id") == "release_info")
         with tempfile.TemporaryDirectory() as work:
@@ -109,15 +115,13 @@ class PackageDelivery(unittest.TestCase):
             git("init", "-q", "-b", "main")
             git("commit", "-qm", "base", "--allow-empty")
             git("tag", "2.12.0")
-            for version, force, branch, expected in [
-                    ("", "false", "main", "true"), ("", "true", "main", "false"),
-                    ("", "true", "feature", "true"), ("2.12.0", "true", "main", "true"),
-                    ("2.12.1", "false", "main", "false")]:
+            for version, eligible, expected in [
+                    ("", "", "true"), ("", "true", "false"), ("", "false", "true"),
+                    ("2.12.0", "true", "true"), ("2.12.1", "false", "true"), ("2.12.1", "true", "false")]:
                 out = Path(work) / "output"
                 result = subprocess.run(["sh", "-ec", step["run"]], cwd=work, capture_output=True, text=True,
-                    env={**os.environ, "GITHUB_OUTPUT": str(out), "GITHUB_REF": "refs/heads/" + branch,
-                         "DEFAULT_BRANCH": "main", "INVALID_UPSTREAM": "false", "STABLE": "true", "FORCE": force,
-                         "UPSTREAM_VERSION": version, "LATEST_TAG": "2.12.0"})
+                    env={**os.environ, "GITHUB_OUTPUT": str(out), "ELIGIBLE": eligible,
+                         "INVALID_UPSTREAM": "false", "UPSTREAM_VERSION": version})
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertIn("dry_run=" + expected, out.read_text().splitlines())
                 out.unlink()

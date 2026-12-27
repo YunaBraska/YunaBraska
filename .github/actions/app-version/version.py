@@ -1,7 +1,7 @@
 """One calendar date per app delivery. A job may finish after UTC midnight."""
 from datetime import date, datetime, timezone
 from os import environ
-from changes import changed_files, product_file
+from changes import latest_release, product_changed
 import subprocess
 import sys
 
@@ -21,17 +21,8 @@ def eligible(request, version):
         sys.exit("Release requires the exact event commit and full history.")
     if run("git", "tag", "--list", version, "v" + version):
         return False
-    if request == "auto":
-        for tag in run("git", "tag", "--merged", "HEAD", "--sort=-creatordate").splitlines():
-            try:
-                day = date(*map(int, tag.split(".")))
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if day.year < 1000 or day > today or tag != f"{day.year}.{day.month}.{day.day}":
-                continue
-            if not any(map(product_file, changed_files(f"{tag}..HEAD"))):
-                return False
-            break
+    if request == "auto" and not product_changed(latest_release(environ["GITHUB_REPOSITORY"])):
+        return False
     repo = "repos/" + environ["GITHUB_REPOSITORY"]
     releases = run("gh", "api", repo + "/releases?per_page=100", "--paginate", "--jq", ".[].tag_name")
     refs = run("gh", "api", repo + "/git/matching-refs/tags/" + version, "--jq", ".[].ref")

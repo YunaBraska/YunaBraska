@@ -1,0 +1,26 @@
+name: Release inputs
+description: Check the release diff in a full checkout of the caller repository.
+inputs:
+  force:
+    description: Explicit manual override for unchanged inputs
+    default: 'false'
+outputs:
+  latest_tag:
+    description: Last published release
+    value: ${{ steps.diff.outputs.latest_tag }}
+  release:
+    description: Eligible product change on the default branch
+    value: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.force == 'true' || steps.diff.outputs.changed == 'true') }}
+runs:
+  using: composite
+  steps:
+    - id: diff
+      shell: sh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -eu
+        policy="$GITHUB_ACTION_PATH/../changes.py"
+        tag=$(python3 -I "$policy" --latest "$GITHUB_REPOSITORY")
+        changed=$(python3 -I "$policy" --release "$tag")
+        printf 'latest_tag=%s\nchanged=%s\n' "$tag" "$changed" >> "$GITHUB_OUTPUT"

@@ -8,6 +8,8 @@ on:
       - .github/workflows/wc_draft.yml
       - .github/workflows/wc_java*.yml
       - .github/workflows/wc_node_release.yml
+      - .github/workflows/wc_dotnet_release.yml
+      - .github/actions/app-version/**
       - .github/workflows/wc_snap_package.yml
       - .github/workflows/wc_dotnet_build_common.yml
       - .github/scripts/python/test/package_deliveryTest.py
@@ -42,7 +44,17 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: 🔎 Exercise shared gate on a pull request
+        if: github.event_name == 'pull_request'
+        id: impact
+        uses: $/.github/actions/app-version/impact
+        with:
+          force: 'true'
+      - name: 🛡️ Even forced releases require the default branch
+        if: github.event_name == 'pull_request'
+        run: test "${{ steps.impact.outputs.release }}" = false
       - run: python3 -m unittest discover -s .github/scripts/python/test -p workflow_baseTest.py -v
       - run: python3 -m unittest discover -s .github/scripts/python/test -p package_deliveryTest.py -v
       - run: python3 -m unittest discover -s .github/scripts/python/test -p weekly_releaseTest.py -v

@@ -37,7 +37,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      release: ${{ steps.release_info.outputs.release }}
+      release: ${{ steps.impact.outputs.release }}
       version: ${{ steps.version_info.outputs.version }}
     steps:
       - name: "🧑‍💻 Checkout"
@@ -46,22 +46,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: "🏷️ Read Latest Tag"
-        id: latest_tag
-        shell: sh
-        run: |
-          set -eu
-          latest_tag=$(git tag --merged HEAD --sort=-creatordate | awk '/^v?[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
-          printf 'latest_tag=%s\n' "${latest_tag:-none}"
-          printf 'latest_tag=%s\n' "${latest_tag}" >> "${GITHUB_OUTPUT}"
+      - name: 🔎 Check release inputs
+        id: impact
+        uses: $/.github/actions/app-version/impact
+        with:
+          force: ${{ inputs.force }}
 
       - name: "🔢 Resolve Semver"
         id: semver_info
-        if: steps.latest_tag.outputs.latest_tag != ''
+        if: steps.impact.outputs.latest_tag != ''
         uses: YunaBraska/semver-info-action@180ebf79b3c81785c50cf1f198ee236fc5591504 # v3.0.4
         with:
-          semver-a: ${{ steps.latest_tag.outputs.latest_tag }}
-          semver-b: ${{ steps.latest_tag.outputs.latest_tag }}
+          semver-a: ${{ steps.impact.outputs.latest_tag }}
+          semver-b: ${{ steps.impact.outputs.latest_tag }}
           fallBack-semver-a: 0.0.1
           fallBack-semver-b: 0.0.1
 
@@ -70,7 +67,7 @@ jobs:
         shell: sh
         run: |
           set -eu
-          if [ -z "${{ steps.latest_tag.outputs.latest_tag }}" ]; then
+          if [ -z "${{ steps.impact.outputs.latest_tag }}" ]; then
             version='0.0.1'
           else
             test "${{ steps.semver_info.outputs.is_valid_semver_a }}" = 'true'
@@ -80,25 +77,6 @@ jobs:
           printf 'semver_strategy=%s\n' "${{ inputs.semver_strategy }}"
           printf 'version=%s\n' "${version}"
           printf 'version=%s\n' "${version}" >> "${GITHUB_OUTPUT}"
-
-      - name: "🏷️ Release Mode"
-        id: release_info
-        shell: sh
-        run: |
-          set -eu
-          release=false
-          if [ "${{ inputs.force }}" = 'true' ] || [ -z "${{ steps.latest_tag.outputs.latest_tag }}" ]; then
-            release=true
-          else
-            changes=$(git diff --name-only "${{ steps.latest_tag.outputs.latest_tag }}"..HEAD -- action.yml package.json package-lock.json src dist licenses.csv)
-            if [ -n "$changes" ]; then release=true; fi
-          fi
-          if [ "${GITHUB_REF}" != "refs/heads/${{ github.event.repository.default_branch }}" ]; then
-            release=false
-          fi
-          printf 'latest_tag=%s\n' "${{ steps.latest_tag.outputs.latest_tag || 'none' }}"
-          printf 'release=%s\n' "${release}"
-          printf 'release=%s\n' "${release}" >> "${GITHUB_OUTPUT}"
 
   build:
     needs:

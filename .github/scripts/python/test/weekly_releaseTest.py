@@ -14,7 +14,7 @@ class WeeklyRelease(unittest.TestCase):
         for path in WORKFLOW.parent.glob("weekly-*.yml"):
             self.assertNotIn("@github.com/", path.read_text(), path.name)
 
-    def test_compare_without_checkout_preserves_app_release_rules(self):
+    def test_weekly_compares_product_inputs_even_without_a_pages_workflow(self):
         repo = self.root / "source"
         repo.mkdir()
         def git(*args):
@@ -24,17 +24,18 @@ class WeeklyRelease(unittest.TestCase):
         git("config", "uploadpack.allowFilter", "true")
         git("config", "--file", str(self.root / "config"), f"url.{repo.as_uri()}.insteadOf", "https://github.com/YunaBraska/podlord.git")
         (self.root / "releases.tsv").write_text("YunaBraska/podlord\tmain\t.github/workflows/release.yml\twindows\n")
-        for file in (".github/workflows/product-pages.yml", "docs/Page/index.md", "docs/Page/_data/oauth.yml"):
+        for file in ("README.md", "scripts/format.sh", "src/test/java/T.java", "gradle/wrapper/gradle-wrapper.jar",
+                     "docs/Page/index.md", "docs/Page/_data/oauth.yml"):
             path = repo / file
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
             git("add", ".")
             git("commit", "-qm", file)
-            if file.startswith(".github"):
+            if file == "README.md":
                 git("tag", "2026.1.1")
                 continue
             result = self.step("dispatch", GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_GLOBAL=str(self.root / "config"),
-                               GITHUB_WORKSPACE=str(WORKFLOW.parents[2]), TAG="2026.1.1")
+                               TAG="2026.1.1")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual("/dispatches" in self.calls.read_text(), file.endswith("oauth.yml"))
 
@@ -64,6 +65,7 @@ case "$*" in
   "pr merge 17 --squash --match-head-commit "*) exit 0 ;;
   *actions/runs/11/jobs*)
     jq -n --arg name "$PRIOR" '{jobs:[{steps:[{name:$name,conclusion:"success",started_at:"today"}]}]}' | jq -r "$4" ;;
+  "release list --repo YunaBraska/invalid "*) echo HEAD ;;
   "release list --repo YunaBraska/"*) printf '%s\\n' "$TAG" ;;
   *actions/workflows/release.yml/dispatches*) echo 42 ;;
   *actions/runs/42/jobs*)
@@ -91,7 +93,7 @@ esac
             'print steps.find { |step| step["id"] == ARGV[1] }.fetch("run")', WORKFLOW, name], text=True)
         return subprocess.run(["sh", "-eu", "-c", code], cwd=self.root, capture_output=True, text=True,
                               env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "CALLS": str(self.calls),
-                                   "GITHUB_OUTPUT": str(self.out), "RUNNER_TEMP": str(self.root),
+                                   "GITHUB_WORKSPACE": str(WORKFLOW.parents[2]), "GITHUB_OUTPUT": str(self.out), "RUNNER_TEMP": str(self.root),
                                    "GITHUB_REPOSITORY": "YunaBraska/YunaBraska", "GITHUB_REPOSITORY_OWNER": "YunaBraska",
                                    "GITHUB_EVENT_NAME": "schedule",
                                    "GH_TOKEN": "fixture", "GITHUB_RUN_ID": "99", "GITHUB_RUN_ATTEMPT": "1", **env},
@@ -244,6 +246,16 @@ esac
                                    **{"TAG": "2026.12.15", **overrides})
                 self.assertNotIn("store-submission.yml", self.calls.read_text())
                 self.assertEqual(result.returncode == 0, not overrides.keys() & {"COMMIT", "MSIX", "PUBLISHED", "JOB"}, result.stderr)
+
+    def test_bad_release_baseline_blocks_only_that_product(self):
+        (self.root / "releases.tsv").write_text("YunaBraska/invalid\tmain\t.github/workflows/release.yml\tapp\n"
+                                                "YunaBraska/podlord\tmain\t.github/workflows/release.yml\twindows\n")
+        result = self.step("dispatch", TAG="")
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn("invalid/actions/workflows", self.calls.read_text())
+        self.assertIn("podlord/actions/workflows", self.calls.read_text())
+        self.assertEqual(json.loads(self.out.read_text().strip().removeprefix("runs=")),
+                         [["YunaBraska/podlord", "none", 42, "windows"]])
 
     def test_preview_never_dispatches_and_real_batch_records_the_run_id(self):
         (self.root / "releases.tsv").write_text("YunaBraska/podlord\tmain\t.github/workflows/release.yml\twindows\n")
