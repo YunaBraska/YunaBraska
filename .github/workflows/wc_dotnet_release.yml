@@ -55,47 +55,19 @@ jobs:
     permissions:
       contents: read
     outputs:
-      dry_run: ${{ steps.release_info.outputs.dry_run }}
+      dry_run: ${{ steps.impact.outputs.release != 'true' }}
     steps:
       - name: "🧑‍💻 Checkout"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: "🏷️ Read Latest Tag"
-        id: latest_tag
-        shell: sh
-        run: |
-          set -eu
-          latest_tag=$(git tag --merged HEAD --sort=-creatordate | awk '/^v?[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
-          printf 'latest_tag=%s\n' "${latest_tag:-none}"
-          printf 'latest_tag=%s\n' "${latest_tag}" >> "${GITHUB_OUTPUT}"
-
-      - name: "🏷️ Release Mode"
-        id: release_info
-        shell: sh
-        run: |
-          set -eu
-          dry_run=true
-          if [ "${{ inputs.force }}" = 'true' ] || [ -z "${{ steps.latest_tag.outputs.latest_tag }}" ]; then
-            dry_run=false
-          elif git diff --name-only "${{ steps.latest_tag.outputs.latest_tag }}"..HEAD | while IFS= read -r path; do
-            case "${path}" in
-              README*|*/README*|docs/*|*/docs/*|*.md|.github/*|.editorconfig|.gitignore|LICENSE*|*/LICENSE*|\
-              test/*|tests/*|spec/*|specs/*|*/test/*|*/tests/*|*/spec/*|*/specs/*|\
-              example/*|examples/*|benchmark/*|benchmarks/*|*/example/*|*/examples/*|*/benchmark/*|*/benchmarks/*)
-                ;;
-              *)
-                exit 1
-                ;;
-            esac
-          done; then
-            :
-          else
-            dry_run=false
-          fi
-          printf 'dry_run=%s\n' "${dry_run}"
-          printf 'dry_run=%s\n' "${dry_run}" >> "${GITHUB_OUTPUT}"
+      - name: 🔎 Check release inputs
+        id: impact
+        uses: $/.github/actions/app-version/impact
+        with:
+          force: ${{ inputs.force }}
 
   build:
     needs: mode

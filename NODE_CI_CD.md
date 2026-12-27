@@ -22,13 +22,9 @@ flowchart LR
   is still the tested snapshot boundary before the weekly stable release.
 - The build runs `npm ci`, `npm test`, then rejects any tracked generated-file
   change. A release therefore always tags tested source and tested `dist`.
-- Releases use the newest reachable full SemVer tag by creation time and
-  Semver action's selected `next_<semver_strategy>`. Moving major aliases such
-  as `3` are ignored. Tags are exact immutable SemVer versions.
-- The weekly release dispatcher requires exactly one `# yuna-release: true`
-  marker. It only dispatches when `action.yml`, `package.json`,
-  `package-lock.json`, `src`, `dist`, or `licenses.csv` changed since the latest
-  release.
+- Use the [shared release inputs](AUTOMATION.md#stable-release-inputs) and the selected
+  `next_<semver_strategy>` from the last published release. Moving major aliases are ignored.
+  The committed action, runtime dependencies and generated output count, not test-only changes.
 - Dependabot maintains GitHub Action references. `bot/maintenance-node` owns npm
   updates because each dependency update must rebuild and commit `dist` in the
   same change. Its repository must enable **Allow GitHub Actions to create and

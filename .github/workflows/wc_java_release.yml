@@ -63,14 +63,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: "🏷️ Read Latest Tag"
-        id: latest_tag
-        shell: sh
-        run: |
-          set -eu
-          latest_tag=$(git tag --merged HEAD --sort=-creatordate | awk '/^v?[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
-          printf 'latest_tag=%s\n' "${latest_tag}" >> "${GITHUB_OUTPUT}"
-          printf 'latest_tag=%s\n' "${latest_tag:-none}"
+      - name: 🔎 Check release inputs
+        id: impact
+        if: inputs.stable_release && !inputs.dry_run
+        uses: $/.github/actions/app-version/impact
+        with:
+          force: ${{ inputs.force }}
 
       - name: "🌐 Read Upstream"
         id: upstream_info
@@ -100,7 +98,7 @@ jobs:
         uses: YunaBraska/semver-info-action@180ebf79b3c81785c50cf1f198ee236fc5591504 # v3.0.4
         with:
           semver-a: ${{ steps.upstream_info.outputs.upstream_version }}
-          semver-b: ${{ steps.latest_tag.outputs.latest_tag }}
+          semver-b: ${{ steps.impact.outputs.latest_tag }}
           fallBack-semver-a: 0.0.1
           fallBack-semver-b: 0.0.1
 
@@ -108,27 +106,19 @@ jobs:
         id: release_info
         shell: sh
         env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          STABLE: ${{ inputs.stable_release && !inputs.dry_run }}
-          FORCE: ${{ inputs.force }}
-          LATEST_TAG: ${{ steps.latest_tag.outputs.latest_tag }}
+          ELIGIBLE: ${{ steps.impact.outputs.release }}
           UPSTREAM_VERSION: ${{ steps.semver_info.outputs.clean_semver_a }}
           INVALID_UPSTREAM: ${{ inputs.upstream_repository != '' && steps.semver_info.outputs.is_valid_semver_a != 'true' }}
         run: |
           set -eu
           [ "$INVALID_UPSTREAM" != true ] || { echo "Invalid upstream version" >&2; exit 1; }
           dry_run=true
-          if [ "$STABLE" = true ] && [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
-            if [ -n "$UPSTREAM_VERSION" ]; then
-              existing=$(git tag --list "$UPSTREAM_VERSION" "v$UPSTREAM_VERSION")
-              if [ -z "$existing" ]; then
-                dry_run=false
-              fi
-            elif [ "$FORCE" = true ] || [ -z "$LATEST_TAG" ]; then
+          if [ "$ELIGIBLE" = true ]; then
+            if [ -z "$UPSTREAM_VERSION" ]; then
               dry_run=false
             else
-              changes=$(git diff --name-only "$LATEST_TAG"..HEAD -- pom.xml src)
-              if [ -n "$changes" ]; then dry_run=false; fi
+              existing=$(git tag --list "$UPSTREAM_VERSION" "v$UPSTREAM_VERSION")
+              if [ -z "$existing" ]; then dry_run=false; fi
             fi
           fi
           printf 'dry_run=%s\n' "$dry_run" >> "$GITHUB_OUTPUT"

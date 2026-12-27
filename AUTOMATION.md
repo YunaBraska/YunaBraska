@@ -90,6 +90,22 @@ is visible text, not a disabled link. The menu sorts by name and omits the
 current product. Pages stages the data, templates and assets from its pinned
 workflow revision. Update the product sites’ pins together when these change.
 
+## Stable release inputs
+
+The Monday dispatcher and the release workflows use [one comparison](.github/actions/app-version/changes.py).
+Compare the last published GitHub release (excluding drafts and prereleases) to the target commit, not the last push.
+Renames include the old path. A reverted change does not count. Missing history stops the check.
+The first release and explicit manual `force` do not need a product diff. Branch, version and publication checks still apply.
+
+- Count sources, runtime resources, packaged notices, delivery inputs and production dependencies.
+  This includes bundled files under `docs/third-party/` and the OAuth configuration used by packaging.
+- Skip standalone docs, CI, tests, wrappers, local formatting and development tools.
+  Maven test dependencies and npm dev dependencies alone do not count. A changed bundled `dist` still does.
+- This is an input check, not a byte comparison. Changes inside mixed build or source files can still qualify.
+  When introducing a new product input, verify it in the shared release tests. Never add a caller-specific filter.
+
+PR checks and snapshots have separate triggers. Preview the batch with **Weekly Releases** and `dry_run` enabled.
+
 ## Homebrew updates
 
 To publish a single product through the same pipeline, run
