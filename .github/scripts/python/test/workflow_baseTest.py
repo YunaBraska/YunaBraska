@@ -202,24 +202,31 @@ class WeeklyMergeTest(unittest.TestCase):
                     self.assertIn("  workflow_dispatch:", updated)
                     self.assertIn("cancel-in-progress: true", updated)
 
-    def test_draft_checks_parse_workflows_without_executing_them(self):
-        workflow = SCRIPT.parents[1] / "workflows/wc_draft.yml"
+    def test_workflow_checks_parse_jobs_and_steps_without_executing_them(self):
+        for name in ("wc_draft", "wc_java_build_common"):
+            workflow = SCRIPT.parents[1] / f"workflows/{name}.yml"
+            self.assertIn("uses: $/.github/actions/workflow-syntax", workflow.read_text())
+        action = SCRIPT.parents[1] / "actions/workflow-syntax/action.yml"
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / ".github/workflows"
             path.mkdir(parents=True)
-            script = subprocess.check_output([
-                "ruby", "-ryaml", "-e",
-                'print YAML.load_file(ARGV[0]).fetch("jobs").fetch("syntax").fetch("steps").last.fetch("run")',
-                workflow], text=True)
+            step = json.loads(subprocess.check_output([
+                "ruby", "-ryaml", "-rjson", "-e",
+                'puts YAML.load_file(ARGV[0]).fetch("runs").fetch("steps").first.to_json', action]))
+            script = Path(tmp) / "check.rb"
+            script.write_text(step["run"])
             candidate = path / "build.yml"
             for content, valid in [
                 ("on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: touch executed\n", True),
+                ("on: push\njobs:\n  build:\n    uses: ./build.yml\n    with: # missing inputs\n", False),
+                ("on: push\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n", False),
+                ("on: push\njobs:\n  build:\n    steps:\n      - run: |\n          with:\n", True),
                 ("on: push\njobs: [", False),
                 ("on: push\njobs: {}\n", False),
                 ("jobs:\n  build: {}\n", False),
             ]:
                 candidate.write_text(content)
-                result = subprocess.run(["bash", "-ec", script], cwd=tmp, capture_output=True)
+                result = subprocess.run(step["shell"].format(script.name).split(), cwd=tmp, capture_output=True)
                 self.assertEqual(result.returncode == 0, valid, result.stderr)
                 self.assertFalse((Path(tmp) / "executed").exists())
 

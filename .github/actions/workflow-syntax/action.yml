@@ -1,0 +1,23 @@
+name: Workflow syntax
+description: Check workflow structure without executing the checked out project.
+runs:
+  using: composite
+  steps:
+    - name: 🔍 Validate workflow YAML
+      shell: ruby -ryaml {0}
+      run: |
+        files = Dir.glob(".github/workflows/*.{yml,yaml}")
+        abort "No workflow files found" if files.empty?
+        files.each do |file|
+          abort "Unexpected symlink: #{file}" if File.symlink?(file)
+          workflow = YAML.safe_load(File.read(file), aliases: true, filename: file)
+          # YAML 1.1 reads an unquoted on as true.
+          abort "Missing trigger: #{file}" unless workflow.is_a?(Hash) && (workflow["on"] || workflow[true])
+          jobs = workflow["jobs"]
+          abort "Missing jobs: #{file}" unless jobs.is_a?(Hash) && !jobs.empty?
+          jobs.each do |name, job|
+            [job, *job.fetch("steps", [])].each do |call|
+              abort "#{file}: #{name}: empty with block" if call.key?("with") && call["with"].nil?
+            end
+          end
+        end

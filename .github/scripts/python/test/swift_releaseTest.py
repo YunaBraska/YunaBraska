@@ -172,6 +172,11 @@ if args[0] == "api":
         finish()
     if state["tag_error"]:
         finish(1, "Tag lookup failed")
+    if "/commits/" in args[1]:
+        print(state["tag_revision"])
+        if "--paginate" in args:
+            print(state["tag_revision"])
+        finish()
     assert "matching-refs" in args[1]
     if state["tag"]:
         print("refs/tags/" + state["version"])
@@ -265,7 +270,7 @@ class CanonicalReleaseTest(unittest.TestCase):
 
     def publish(self, custom_token=None, historical=False, fail_upload=False, existing_tag=False, version=VERSION,
                 assets=True, notes_file="", notes_prefix="", corrupt=False, destination="app.dmg", length=15,
-                existing="", tag_error=False, lost_reply=False):
+                existing="", tag_error=False, lost_reply=False, tag_revision=REVISION):
         workflow = "wc_github_create_release.yml" if custom_token is None else "wc_app_delivery.yml"
         caller = (ROOT / ".github/workflows" / workflow).read_text()
         publication = caller.split("uses: $/.github/actions/github-release\n", 1)[1]
@@ -315,7 +320,8 @@ class CanonicalReleaseTest(unittest.TestCase):
             state_file = directory / "state.json"
             state_file.write_text(json.dumps({
                 "accepted_token": "publisher-token" if historical else "github-token",
-                "tag": existing_tag, "draft": existing == "draft", "published": existing == "public",
+                "tag": existing_tag or bool(existing), "tag_revision": tag_revision,
+                "draft": existing == "draft", "published": existing == "public",
                 "existing": existing, "version": version, "tag_error": tag_error, "lost_reply": lost_reply,
                 "uploaded": False, "calls": [], "fail_upload": fail_upload, "assets": assets, "corrupt": corrupt,
             }))
@@ -381,8 +387,14 @@ class CanonicalReleaseTest(unittest.TestCase):
             with self.subTest(existing=existing):
                 result, state = self.publish(existing=existing)
                 self.assertEqual(result.returncode == 0, existing == "public")
-                self.assertEqual(len(state["calls"]), 1)
-                self.assertIn("/releases?", state["calls"][0]["args"][1])
+                self.assertTrue(all(c["args"][0] == "api" for c in state["calls"]))
+
+    def test_the_same_tag_on_another_commit_never_qualifies_for_publication(self):
+        for existing in ("", "public"):
+            with self.subTest(existing=existing):
+                result, state = self.publish(existing=existing, existing_tag=True, tag_revision="b" * 40)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(all(c["args"][0] == "api" for c in state["calls"]))
 
     def test_unknown_tag_ownership_stops_before_creating_a_draft(self):
         result, state = self.publish(tag_error=True)

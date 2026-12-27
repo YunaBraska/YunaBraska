@@ -6,9 +6,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - .github/workflows/wc_draft.yml
+      - .github/actions/workflow-syntax/**
       - .github/workflows/wc_java*.yml
-      - .github/workflows/wc_node_release.yml
-      - .github/workflows/wc_node_update_dependencies.yml
+      - .github/workflows/wc_node*.yml
       - .github/actions/maintenance-pr/**
       - .github/workflows/wc_dotnet_release.yml
       - .github/actions/app-version/**

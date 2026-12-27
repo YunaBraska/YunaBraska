@@ -74,17 +74,21 @@ runs:
             if not files:
                 sys.exit("No release assets found")
 
-        existing = subprocess.check_output(["gh", "api", f"repos/{repo}/releases?per_page=100", "--paginate",
-                                            "--jq", f'.[] | select(.tag_name == "{tag}") | .draft'], text=True).strip()
+        def github(path, query, *flags):
+            return subprocess.check_output(["gh", "api", f"repos/{repo}/{path}", *flags, "--jq", query],
+                                           text=True).strip()
+
+        existing = github("releases?per_page=100", f'.[] | select(.tag_name == "{tag}") | .draft', "--paginate")
+        if existing and existing != "false":
+            sys.exit(f"Unpublished release for {tag}. Check the existing draft.")
+        ref = f"refs/tags/{tag}"
+        tagged = ref in github(f"git/matching-refs/tags/{tag}", ".[].ref").splitlines()
+        if (existing or tagged) and github(f"commits/{ref}", ".sha") != env["SOURCE_REVISION"]:
+            sys.exit(f"Tag {tag} does not match the tested commit")
         if existing:
-            if existing != "false":
-                sys.exit(f"Unpublished release for {tag}. Check the existing draft.")
             print(f"GitHub release already exists for {tag}")
             sys.exit(0)
 
-        refs = subprocess.check_output(["gh", "api", f"repos/{repo}/git/matching-refs/tags/{tag}",
-                                        "--jq", ".[].ref"], text=True)
-        cleanup = [] if f"refs/tags/{tag}" in refs.splitlines() else ["--cleanup-tag"]
         create = ["gh", "release", "create", tag, "--target", env["SOURCE_REVISION"],
                   "--title", tag, "--draft", "--latest=false"]
         create += ["--notes-file", note_path] if notes else ["--generate-notes"]
@@ -117,6 +121,7 @@ runs:
                             items[0].get("length") != str(asset.stat().st_size):
                         sys.exit(f"{name}: expected an update from this release with the declared size, got {url}")
         except (Exception, SystemExit):
+            cleanup = [] if tagged else ["--cleanup-tag"]
             subprocess.run(["gh", "release", "delete", tag, "--yes", *cleanup])
             raise
 
