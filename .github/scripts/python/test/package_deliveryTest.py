@@ -92,6 +92,14 @@ class PackageDelivery(unittest.TestCase):
                     subprocess.run(["git", "add", "pom.xml"], cwd=work, check=True)
                     self.assertNotEqual(original, key())
 
+    def test_publisher_gets_the_checked_out_revision_even_for_a_custom_ref(self):
+        for kind in ("java", "dotnet", "node"):
+            with self.subTest(kind=kind):
+                job, = jobs(kind + "_build_common").values()
+                checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+                self.assertIn("inputs.ref", checkout["with"]["ref"])
+                self.assertEqual(job["outputs"]["commit_sha"], "${{ steps." + checkout["id"] + ".outputs.commit }}")
+
     def test_date_versions_come_from_the_same_action_as_app_versions(self):
         for kind in ("java", "dotnet"):
             job, = jobs(kind + "_build_common").values()

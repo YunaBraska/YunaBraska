@@ -14,7 +14,10 @@ also pass a short prefix for generated notes. They do not invoke `gh release`.
 The shared publisher then creates a draft with the exact version as its title,
 uploads the files and compares their names and SHA-256 digests with GitHub's
 draft. Sparkle feeds must point to a ZIP or DMG in that release with the
-declared size. Failure removes the new draft and any newly created tag.
+declared size. A failed upload or validation removes only the new draft and its new tag.
+A lost publish response leaves the release intact. A retry accepts a published version
+only if its tag resolves to the tested commit. A draft, a mismatched tag or a failed
+lookup stops publication without modifying the existing release.
 Store approval is asynchronous and is never a condition for this check.
 
 Non-app callers use `wc_github_create_release.yml` with `contents: write`.

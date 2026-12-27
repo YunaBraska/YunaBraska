@@ -49,58 +49,22 @@ jobs:
       contents: read
       packages: read
     outputs:
-      commit_sha: ${{ steps.commit_info.outputs.commit_sha }}
+      commit_sha: ${{ steps.checkout.outputs.commit }}
       dry_run: ${{ steps.version_info.outputs.dry_run }}
       version: ${{ steps.version_info.outputs.version }}
     steps:
       - name: "🧑‍💻 Checkout [${{ inputs.ref }}]"
+        id: checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
           submodules: recursive
 
-      - name: "🛡️ Validate Workflows"
-        shell: sh
-        run: |
-          set -eu
-          invalid=false
-          for workflow in .github/workflows/*.yml .github/workflows/*.yaml; do
-            test -f "${workflow}" || continue
-            if ! awk '
-              function indentation(line) {
-                match(line, /[^[:space:]]/)
-                return RSTART - 1
-              }
-              pending_with {
-                if ($0 ~ /^[[:space:]]*$/ || $0 ~ /^[[:space:]]*#/) {
-                  next
-                }
-                if (indentation($0) <= with_indent) {
-                  printf "%s:%d: empty with block\n", FILENAME, with_line
-                  invalid = 1
-                }
-                pending_with = 0
-              }
-              /^[[:space:]]*with:[[:space:]]*$/ {
-                pending_with = 1
-                with_indent = indentation($0)
-                with_line = FNR
-              }
-              END {
-                if (pending_with) {
-                  printf "%s:%d: empty with block\n", FILENAME, with_line
-                  invalid = 1
-                }
-                exit invalid
-              }
-            ' "${workflow}"; then
-              invalid=true
-            fi
-          done
-          test "${invalid}" = false
+      - name: 🔍 Validate workflows
+        uses: $/.github/actions/workflow-syntax
 
-      - name: "🧾 Read Commit"
+      - name: "🧾 Freeze Maven inputs"
         id: commit_info
         shell: sh
         run: |
@@ -109,14 +73,7 @@ jobs:
           mkdir -p .mvn
           git ls-files --stage -- 'pom.xml' '*/pom.xml' '.mvn/extensions.xml' '.mvn/wrapper/maven-wrapper.properties' > .mvn/ci-dependencies
           test -s .mvn/ci-dependencies
-          commit_sha=$(git rev-parse HEAD)
-          build_output_timestamp=$(git log -1 --format=%cI HEAD)
-          printf 'commit_sha=%s\n' "${commit_sha}"
-          printf 'build_output_timestamp=%s\n' "${build_output_timestamp}"
-          {
-            printf 'commit_sha=%s\n' "${commit_sha}"
-            printf 'build_output_timestamp=%s\n' "${build_output_timestamp}"
-          } >> "${GITHUB_OUTPUT}"
+          git log -1 --format=build_output_timestamp=%cI HEAD >> "$GITHUB_OUTPUT"
 
       - name: "📅 Read UTC Date"
         id: date_info

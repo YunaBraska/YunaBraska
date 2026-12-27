@@ -6,27 +6,18 @@ inputs:
     required: true
   artifact_name:
     description: Artifact containing the release files.
-    required: false
-    default: ''
   artifact_path:
     description: Directory where the release artifact is unpacked.
-    required: false
     default: dist
   commit_sha:
     description: Tested source commit for the tag.
     required: true
   release_notes_file:
     description: Optional notes file inside the release artifact.
-    required: false
-    default: ''
   release_notes_prefix:
     description: Optional text prepended to automatically generated release notes.
-    required: false
-    default: ''
   run_id:
     description: Build run owning the artifact.
-    required: false
-    default: ''
   version:
     description: SemVer tag and release name.
     required: true
@@ -43,7 +34,7 @@ runs:
         run-id: ${{ inputs.run_id || github.run_id }}
 
     - name: "🏷️ GitHub Release [${{ inputs.version }}]"
-      shell: sh
+      shell: python3 -I {0}
       env:
         GH_TOKEN: ${{ inputs.token }}
         GH_REPO: ${{ github.repository }}
@@ -54,107 +45,86 @@ runs:
         RELEASE_VERSION: ${{ inputs.version }}
         SOURCE_REVISION: ${{ inputs.commit_sha }}
       run: |
-        set -eu
-        test -n "$GH_TOKEN" || { echo "Missing GitHub release token" >&2; exit 1; }
-        printf '%s\n' "${RELEASE_VERSION}" | awk 'NR > 1 || !/^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/ { exit 1 }' || {
-          printf 'Release version must be valid SemVer: %s\n' "${RELEASE_VERSION}" >&2
-          exit 2
-        }
-        case "${RELEASE_VERSION}" in
-          *-[sS][nN][aA][pP][sS][hH][oO][tT]*)
-            printf '%s\n' 'Snapshots are packages, never GitHub releases.' >&2
-            exit 2
-            ;;
-        esac
-
-        notes_path=''
-        if [ -n "${RELEASE_NOTES_FILE}" ]; then
-          notes_path="${RELEASE_ASSET_DIR}/${RELEASE_NOTES_FILE}"
-          test -f "${notes_path}"
-          test -z "${RELEASE_NOTES_PREFIX}"
-        fi
-        set --
-        if [ -n "${RELEASE_ARTIFACT_NAME}" ]; then
-          test -d "${RELEASE_ASSET_DIR}"
-          for artifact in "${RELEASE_ASSET_DIR}"/*; do
-            [ -f "${artifact}" ] || continue
-            [ "${artifact}" = "${notes_path}" ] && continue
-            set -- "$@" "$artifact"
-          done
-          test "$#" -gt 0
-        else
-          test -z "${RELEASE_NOTES_FILE}"
-        fi
-
-        created=false
-        tag_existed=false
-        cleanup() {
-          status=$?
-          if [ "${status}" -ne 0 ] && [ "${created}" = true ]; then
-            if [ "${tag_existed}" = true ]; then
-              gh release delete "${RELEASE_VERSION}" --yes || true
-            else
-              gh release delete "${RELEASE_VERSION}" --yes --cleanup-tag || true
-            fi
-          fi
-          exit "${status}"
-        }
-        trap cleanup 0
-        if gh release view "${RELEASE_VERSION}" >/dev/null 2>&1; then
-          printf 'GitHub release already exists for %s\n' "${RELEASE_VERSION}"
-          exit 0
-        fi
-        if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_VERSION}" >/dev/null 2>&1; then
-          tag_existed=true
-        fi
-
-        create_draft() {
-          set -- "$RELEASE_VERSION" --target "$SOURCE_REVISION" --title "$RELEASE_VERSION" --draft --latest=false
-          if [ -n "$notes_path" ]; then
-            set -- "$@" --notes-file "$notes_path"
-          else
-            set -- "$@" --generate-notes
-            if [ -n "$RELEASE_NOTES_PREFIX" ]; then
-              set -- "$@" --notes "$RELEASE_NOTES_PREFIX"
-            fi
-          fi
-          case "$RELEASE_VERSION" in *-*) set -- "$@" --prerelease ;; esac
-          gh release create "$@"
-        }
-        create_draft
-        created=true
-        if [ "$#" -gt 0 ]; then
-          gh release upload "$RELEASE_VERSION" "$@"
-          python3 -I - "$@" <<'PY'
-        import hashlib, json, os, subprocess, sys
+        import hashlib, json, os, re, subprocess, sys
         import xml.etree.ElementTree as ET
         from pathlib import Path
 
-        tag = os.environ["RELEASE_VERSION"]
-        draft = json.loads(subprocess.check_output(["gh", "release", "view", tag, "--json", "assets"]))
-        uploaded = {a["name"]: a["digest"] for a in draft["assets"] if a["state"] == "uploaded"}
-        files = {path.name: path for path in map(Path, sys.argv[1:])}
-        if uploaded.keys() != files.keys() or len(uploaded) != len(draft["assets"]):
-            sys.exit(f"Unexpected draft assets: {uploaded.keys() ^ files.keys()}")
-        base = f"https://github.com/{os.environ['GH_REPO']}/releases/download/{tag}/"
-        for name, path in files.items():
-            with path.open("rb") as stream:
-                if uploaded[name] != "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest():
-                    sys.exit(f"Draft checksum mismatch: {name}")
-            if not path.match("appcast*.xml"):
-                continue
-            items = ET.parse(path).findall("./channel/item/enclosure")
-            if len(items) != 1:
-                sys.exit(f"{name}: expected one Sparkle update")
-            url = items[0].get("url", "")
-            asset = files.get(url.removeprefix(base))
-            if not url.startswith(base) or not asset or asset.suffix not in (".dmg", ".zip") or \
-                    items[0].get("length") != str(asset.stat().st_size):
-                sys.exit(f"{name}: expected an update from this release with the declared size, got {url}")
-        PY
-        fi
-        case "${RELEASE_VERSION}" in
-          *-*) gh release edit "${RELEASE_VERSION}" --draft=false --prerelease --latest=false ;;
-          *) gh release edit "${RELEASE_VERSION}" --draft=false --latest ;;
-        esac
-        trap - 0
+        env = os.environ
+        tag, repo = env["RELEASE_VERSION"], env["GH_REPO"]
+        number = r"(?:0|[1-9][0-9]*)"
+        if not env["GH_TOKEN"]:
+            sys.exit("Missing GitHub release token")
+        if not re.fullmatch(rf"v?{number}\.{number}\.{number}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", tag):
+            sys.exit(f"Release version must be valid SemVer: {tag}")
+        if "-snapshot" in tag.lower():
+            sys.exit("Snapshots are packages, never GitHub releases.")
+
+        if env["RELEASE_ARTIFACT_NAME"] and not env["RELEASE_ASSET_DIR"]:
+            sys.exit("Missing release asset directory")
+        root = Path(env["RELEASE_ASSET_DIR"])
+        notes, prefix = env["RELEASE_NOTES_FILE"], env["RELEASE_NOTES_PREFIX"]
+        note_path = (root / notes).resolve()
+        if notes and (prefix or not env["RELEASE_ARTIFACT_NAME"] or
+                      not note_path.is_relative_to(root.resolve()) or not note_path.is_file()):
+            sys.exit("Expected a release notes file inside the artifact and no notes prefix")
+        files = {}
+        if env["RELEASE_ARTIFACT_NAME"]:
+            files = {p.name: p for p in root.iterdir() if p.is_file() and not p.name.startswith(".")
+                     and not p.is_symlink() and p.resolve() != note_path}
+            if not files:
+                sys.exit("No release assets found")
+
+        def github(path, query, *flags):
+            return subprocess.check_output(["gh", "api", f"repos/{repo}/{path}", *flags, "--jq", query],
+                                           text=True).strip()
+
+        existing = github("releases?per_page=100", f'.[] | select(.tag_name == "{tag}") | .draft', "--paginate")
+        if existing and existing != "false":
+            sys.exit(f"Unpublished release for {tag}. Check the existing draft.")
+        ref = f"refs/tags/{tag}"
+        tagged = ref in github(f"git/matching-refs/tags/{tag}", ".[].ref").splitlines()
+        if (existing or tagged) and github(f"commits/{ref}", ".sha") != env["SOURCE_REVISION"]:
+            sys.exit(f"Tag {tag} does not match the tested commit")
+        if existing:
+            print(f"GitHub release already exists for {tag}")
+            sys.exit(0)
+
+        create = ["gh", "release", "create", tag, "--target", env["SOURCE_REVISION"],
+                  "--title", tag, "--draft", "--latest=false"]
+        create += ["--notes-file", note_path] if notes else ["--generate-notes"]
+        if prefix:
+            create += ["--notes", prefix]
+        if "-" in tag:
+            create.append("--prerelease")
+        subprocess.run(create, check=True)
+
+        try:
+            if files:
+                subprocess.run(["gh", "release", "upload", tag, *files.values()], check=True)
+                assets = json.loads(subprocess.check_output(["gh", "release", "view", tag, "--json", "assets"]))["assets"]
+                uploaded = {a["name"]: a["digest"] for a in assets if a["state"] == "uploaded"}
+                if uploaded.keys() != files.keys() or len(uploaded) != len(assets):
+                    sys.exit(f"Unexpected draft assets: {uploaded.keys() ^ files.keys()}")
+                base = f"https://github.com/{repo}/releases/download/{tag}/"
+                for name, path in files.items():
+                    with path.open("rb") as stream:
+                        if uploaded[name] != "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest():
+                            sys.exit(f"Draft checksum mismatch: {name}")
+                    if not path.match("appcast*.xml"):
+                        continue
+                    items = ET.parse(path).findall("./channel/item/enclosure")
+                    if len(items) != 1:
+                        sys.exit(f"{name}: expected one Sparkle update")
+                    url = items[0].get("url", "")
+                    asset = files.get(url.removeprefix(base))
+                    if not url.startswith(base) or not asset or asset.suffix not in (".dmg", ".zip") or \
+                            items[0].get("length") != str(asset.stat().st_size):
+                        sys.exit(f"{name}: expected an update from this release with the declared size, got {url}")
+        except (Exception, SystemExit):
+            cleanup = [] if tagged else ["--cleanup-tag"]
+            subprocess.run(["gh", "release", "delete", tag, "--yes", *cleanup])
+            raise
+
+        # An interrupted edit may already be public. Never delete on an ambiguous response.
+        flags = ["--prerelease", "--latest=false"] if "-" in tag else ["--latest"]
+        subprocess.run(["gh", "release", "edit", tag, "--draft=false", *flags], check=True)

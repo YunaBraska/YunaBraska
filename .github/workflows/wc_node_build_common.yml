@@ -22,23 +22,15 @@ jobs:
     permissions:
       contents: read
     outputs:
-      commit_sha: ${{ steps.commit_info.outputs.commit_sha }}
+      commit_sha: ${{ steps.checkout.outputs.commit }}
     steps:
       - name: "🧑‍💻 Checkout"
+        id: checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
           submodules: recursive
-
-      - name: "🧾 Read Commit"
-        id: commit_info
-        shell: sh
-        run: |
-          set -eu
-          commit_sha=$(git rev-parse HEAD)
-          printf 'commit_sha=%s\n' "${commit_sha}"
-          printf 'commit_sha=%s\n' "${commit_sha}" >> "${GITHUB_OUTPUT}"
 
       - name: "🟢 Setup Node [24]"
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6

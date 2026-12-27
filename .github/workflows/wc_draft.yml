@@ -21,17 +21,5 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/workflows
           sparse-checkout-cone-mode: false
-      - name: 🔍 Validate workflow YAML without executing project code
-        run: |
-          ruby -ryaml -e '
-            files = Dir.glob(".github/workflows/*.{yml,yaml}")
-            abort "No workflow files found" if files.empty?
-            files.each do |file|
-              abort "Unexpected symlink: #{file}" if File.symlink?(file)
-              workflow = YAML.safe_load(File.read(file), aliases: true, filename: file)
-              # YAML 1.1 reads an unquoted on as true.
-              abort "Missing trigger: #{file}" unless workflow.is_a?(Hash) && (workflow["on"] || workflow[true])
-              jobs = workflow["jobs"]
-              abort "Missing jobs: #{file}" unless jobs.is_a?(Hash) && !jobs.empty?
-            end
-          '
+      - name: 🔍 Validate workflows
+        uses: $/.github/actions/workflow-syntax
