@@ -27,10 +27,6 @@ on:
         description: SemVer tag and release name.
         required: true
         type: string
-    secrets:
-      RELEASE_TOKEN:
-        description: Optional repository publisher credential with Contents and Workflows write access.
-        required: false
 
 jobs:
   release:
@@ -39,7 +35,7 @@ jobs:
     steps:
       - uses: $/.github/actions/github-release
         with:
-          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+          token: ${{ github.token }}
           artifact_name: ${{ inputs.artifact_name }}
           artifact_path: ${{ inputs.artifact_path }}
           commit_sha: ${{ inputs.commit_sha }}

@@ -277,7 +277,6 @@ class CanonicalReleaseTest(unittest.TestCase):
         publisher = (ROOT / ".github/actions/github-release/action.yml").read_text()
         values = {
             "github.token": "github-token",
-            "secrets.RELEASE_TOKEN": "",
             "steps.publisher.outputs.token": custom_token,
             "github.repository": "example/app",
             "inputs.artifact_name": "build-workspace" if assets else "",
@@ -289,9 +288,7 @@ class CanonicalReleaseTest(unittest.TestCase):
         }
 
         def render(value):
-            def expression(match):
-                return next((values[key.strip()] for key in match[1].split("||") if values[key.strip()]), "")
-            return re.sub(r"\$\{\{ (.*?) \}\}", expression, value)
+            return re.sub(r"\$\{\{ (.*?) \}\}", lambda match: values[match[1]] or "", value)
 
         values["inputs.token"] = render(re.search(r"(?m)^ +token: (.+)$", publication)[1])
         step = publisher.split('    - name: "🏷️ GitHub Release', 1)[1]
