@@ -73,7 +73,10 @@ image. The installed app must upgrade under the same Developer ID certificate.
 Publication waits for the real update test on the same signed DMG. Only the
 test runner uses the separate loopback feed under `upgrade-test/`.
 Keep the old key until the real bridge release and its signed feed have been
-verified. Later releases must preserve that exact public feed for older clients.
+verified. Then promote the new key and use `appcast-v2.xml` for both the
+package output and the embedded URL. The workflow carries the original
+`appcast.xml` forward without re-signing it. Publication checks its digest
+and disk image against the public bridge release. Keep that release online.
 
 The disposable runner installs the previous stable Sparkle package, seeds the fixture at `.github/macos-upgrade-profile.json`, and accepts Sparkle's native update prompt. The check requires a new process after installation, the candidate's signature and code hash, and the same stored preferences after relaunch. The fixture has a `values` object with real product preferences. Without `file` it targets the bundle's UserDefaults domain. For a JSON profile, `file` is relative to the runner account's `Library` directory. Only synthetic non-secret preferences belong in the fixture. The report proves the upgrade and persistence, not hardware permission behavior.
 
