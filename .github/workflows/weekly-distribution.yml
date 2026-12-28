@@ -68,6 +68,15 @@ jobs:
           state=$(jq -r '.conclusion // "pending"' <<< "$info")
           echo "https://github.com/$REPO/actions/runs/$ID: $state"
           [[ "$state" == success || "$state" == failure ]] || exit 0
+          jobs=$(gh api "repos/$REPO/actions/runs/$ID/jobs?per_page=100")
+          # A failed prerequisite can skip the whole delivery workflow, including its release job.
+          if [[ "$state" == failure ]] && jq -e '
+            .total_count == (.jobs | length) and .total_count > 0 and
+            all(.jobs[] | select(.name | endswith(" / release")); .conclusion == "skipped")
+          ' <<< "$jobs" >/dev/null; then
+            echo "::warning::$REPO run $ID failed before publication. No Microsoft Store submission."
+            exit 0
+          fi
           tag=$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
           if [[ -z "$tag" || "$tag" == "$PREVIOUS" ]]; then
             test "$state" = success
@@ -76,9 +85,9 @@ jobs:
           project="${REPO#*/}"
           [[ "$tag" =~ ^20[0-9]{2}\.[1-9][0-9]?\.[1-9][0-9]?$ ]]
           test "$(gh api "repos/$REPO/commits/$tag" --jq .sha)" = "$(jq -r .head_sha <<< "$info")"
-          gh api "repos/$REPO/actions/runs/$ID/jobs?per_page=100" | jq -e '
+          jq -e '
             [.jobs[] | select(.conclusion == "success") | .name] |
-            any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))'
+            any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))' <<< "$jobs"
           artifact=$(gh api "repos/$REPO/actions/runs/$ID/artifacts?name=microsoft-store-msix-$tag-x64" \
             --jq '[.artifacts[] | select(.expired == false)] | if length == 1 then .[0].id else null end')
           [[ "$artifact" =~ ^[1-9][0-9]*$ ]]

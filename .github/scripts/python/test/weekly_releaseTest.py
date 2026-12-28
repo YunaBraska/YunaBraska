@@ -120,7 +120,7 @@ case "$*" in
   *actions/workflows/release.yml/dispatches*) echo 42 ;;
   *actions/runs/42/jobs*)
     jq -n --arg name "${JOB:-delivery / delivery / release}" --arg conclusion "${PUBLISHED:-success}" \
-      --arg msix "${MSIX:-success}" '{jobs: [{name: $name, conclusion: $conclusion},
+      --arg msix "${MSIX:-success}" '{total_count: 2, jobs: [{name: $name, conclusion: $conclusion},
       {name: "Windows / Package and start installed MSIX", conclusion: $msix}]}' ;;
   *actions/runs/42) echo "$INFO" ;;
   *commits/*) echo "$COMMIT" ;;
@@ -285,6 +285,10 @@ esac
         env = dict(REPO="YunaBraska/podlord", PREVIOUS="2026.12.8", ID="42", TAG="2026.12.15", COMMIT="abc")
         for overrides, changes, status in [
             ({}, {}, "submit"), ({}, {"conclusion": "failure"}, "submit"),
+            ({"PUBLISHED": "skipped", "TAG": "2026.12.8"}, {"conclusion": "failure"}, "skip"),
+            ({"PUBLISHED": "skipped", "COMMIT": "replacement"}, {"conclusion": "failure"}, "skip"),
+            ({"JOB": "Release / Deliver", "PUBLISHED": "skipped"}, {"conclusion": "failure"}, "skip"),
+            ({"PUBLISHED": "failure"}, {"conclusion": "failure"}, "error"),
             ({"MSIX": "failure"}, {}, "error"), ({"MSIX": "skipped"}, {}, "error"),
             ({"PUBLISHED": "skipped"}, {}, "error"), ({"COMMIT": "wrong"}, {}, "error"),
             ({"JOB": "delivery / verify / Linux · release"}, {}, "error"),

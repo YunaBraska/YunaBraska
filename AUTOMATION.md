@@ -142,6 +142,8 @@ review and Scoop do not wait for each other's approval.
 The first scheduled dispatch records Windows run IDs and previous tags for two days.
 [Monday distribution](.github/workflows/weekly-distribution.yml) checks today's
 records at 11:47, 14:47, 17:47 and 20:47 UTC. Pending releases wait for the next slot.
+If a prerequisite blocked publication, distribution warns and skips that run.
+Failure of the publication job itself still fails the check.
 Only a new tag on the original commit with successful publication and installed MSIX
 jobs can trigger [Store submission](GITHUB_RELEASES.md#send-an-existing-release-to-a-store).
 The checked package gets a two-day receipt keyed by product and artifact ID before
