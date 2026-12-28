@@ -80,11 +80,22 @@ def check_update_keys(current, candidate, staged, same_certificate):
                 "A Sparkle rotation requires a different key and the same Developer ID certificate")
 
 
+def prepare_candidate(directory):
+    # This is the disposable runner's copy, never the artifact sent to the publisher.
+    feed = directory / FEED
+    local = directory / "upgrade-test" / FEED
+    if local.exists():
+        require(asset_name(local, loopback=True) == asset_name(feed), "Upgrade test targets a different payload")
+        feed.write_bytes(local.read_bytes())
+    return directory / asset_name(feed, loopback=True)
+
+
 def check_bridge(directory, old_url, new_url):
     require(old_url.endswith("/appcast.xml") and new_url == old_url.removesuffix(FEED) + "appcast-v2.xml",
             "The bridge must move the app to its new signed feed")
     previous = asset_name(directory / FEED, loopback=True)
-    require(previous.endswith(".dmg") and previous == asset_name(directory / "appcast-v2.xml", loopback=True),
+    release = (directory / "upgrade-test" / FEED).is_file()
+    require(previous.endswith(".dmg") and previous == asset_name(directory / "appcast-v2.xml", loopback=not release),
             "Both signed feeds must deliver the same disk image")
 
 
@@ -131,7 +142,7 @@ def upgrade(baseline, candidate, profile, report):
     require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted",
             "The upgrade test requires a disposable GitHub runner")
     report.mkdir(parents=True, exist_ok=True)
-    candidate_asset = candidate / asset_name(candidate / FEED, loopback=True)
+    candidate_asset = prepare_candidate(candidate)
     with tempfile.TemporaryDirectory(prefix="sparkle-upgrade-") as temporary:
         root = Path(temporary)
         installed = extract(baseline / asset_name(baseline / FEED), root / "installed")

@@ -15,6 +15,25 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class SparkleTransitionTest(unittest.TestCase):
+    def test_release_checks_the_exact_bridge_payload_without_publishing_a_local_feed(self):
+        select = runpy.run_path(str(ROOT / ".github/scripts/macos/sparkle-upgrade.py"))["prepare_candidate"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            local = root / "upgrade-test" / "appcast.xml"
+            local.parent.mkdir()
+            public = "https://github.com/example/app/releases/download/2026.1.2/"
+            feed = '<rss><channel><item><enclosure url="{}"/></item></channel></rss>'
+            for name in ("appcast.xml", "appcast-v2.xml"):
+                (root / name).write_text(feed.format(public + "App.dmg"))
+            for wrong in ("http://127.0.0.1:8765/Other.dmg", public + "App.dmg"):
+                local.write_text(feed.format(wrong))
+                with self.assertRaises(RuntimeError):
+                    select(root)
+            local.write_text(feed.format("http://127.0.0.1:8765/App.dmg"))
+            self.assertEqual(root / "App.dmg", select(root))
+            self.assertEqual(local.read_bytes(), (root / "appcast.xml").read_bytes())
+            self.assertEqual(feed.format(public + "App.dmg"), (root / "appcast-v2.xml").read_text())
+
     def test_signed_feed_rejects_an_archive_for_another_architecture_before_signing(self):
         import base64
         import plistlib
