@@ -39,13 +39,13 @@ jobs:
       MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
       MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
       MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-      MACOS_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && 'MACOS_UPDATE_NEXT_PRIVATE_KEY' || 'MACOS_UPDATE_PRIVATE_KEY'] }}
-      MACOS_UPDATE_BRIDGE_KEY: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
+      MACOS_UPDATE_PRIVATE_KEY: ${{ inputs.mode != 'snapshot' && secrets[vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && 'MACOS_UPDATE_NEXT_PRIVATE_KEY' || 'MACOS_UPDATE_PRIVATE_KEY'] || '' }}
+      MACOS_UPDATE_BRIDGE_KEY: ${{ inputs.mode != 'snapshot' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
 
   macos-upgrade:
     name: ✨ Test Sparkle update
     needs: build
-    if: inputs.mode == 'preflight'
+    if: inputs.mode == 'preflight' || (inputs.mode == 'release' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY != '')
     runs-on: macos-latest
     timeout-minutes: 12
     permissions:
@@ -108,7 +108,8 @@ jobs:
     needs: [plan, build, macos-upgrade]
     if: >-
       !cancelled() && needs.build.result == 'success' &&
-      (inputs.mode != 'preflight' || needs.macos-upgrade.result == 'success')
+      (needs.macos-upgrade.result == 'success' || inputs.mode == 'snapshot' ||
+       (inputs.mode == 'release' && !vars.MACOS_UPDATE_NEXT_PUBLIC_KEY))
     uses: ./.github/workflows/wc_app_delivery.yml
     with:
       mode: ${{ needs.plan.outputs.mode }}

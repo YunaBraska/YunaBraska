@@ -66,11 +66,12 @@ The normal release workflow accepts `macos_preflight: true` only on a manual run
 
 For a key rotation, stage `MACOS_UPDATE_NEXT_PRIVATE_KEY` and its matching
 `MACOS_UPDATE_NEXT_PUBLIC_KEY` only after updating the package script. The
-preflight app reads `appcast-v2.xml`. Copy the resolved Sparkle `sign_update`
+bridge app reads `appcast-v2.xml`. Copy the resolved Sparkle `sign_update`
 tool to `MACOS_UPDATE_BRIDGE_SIGNER` when set. The shared job signs the original
 feed with the current key. Both feeds must reference the same notarized disk
 image. The installed app must upgrade under the same Developer ID certificate.
-This test cannot switch production keys or publish its loopback feed.
+Publication waits for the real update test on the same signed DMG. Only the
+test runner uses the separate loopback feed under `upgrade-test/`.
 Keep the old key until the real bridge release and its signed feed have been
 verified. Later releases must preserve that exact public feed for older clients.
 

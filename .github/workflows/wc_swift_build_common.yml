@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 210
     env:
       SIGNED: ${{ inputs.mode == 'release' || inputs.mode == 'preflight' }}
+      BRIDGE_REQUIRED: ${{ (inputs.mode == 'release' || inputs.mode == 'preflight') && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY != '' }}
     steps:
       - name: "🧑‍💻 Checkout"
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
@@ -59,9 +60,8 @@ jobs:
         env:
           MACOS_DISTRIBUTION_READY: ${{ secrets.MACOS_SIGNING_CERTIFICATE != '' && secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD != '' && secrets.MACOS_NOTARY_KEY != '' && secrets.MACOS_NOTARY_KEY_ID != '' && secrets.MACOS_NOTARY_ISSUER_ID != '' }}
           UPDATE_PRIVATE_KEY: ${{ secrets.MACOS_UPDATE_PRIVATE_KEY }}
-          UPDATE_PUBLIC_KEY: &public-key ${{ env.SIGNED == 'true' && (inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY || vars.MACOS_UPDATE_PUBLIC_KEY) || '' }}
+          UPDATE_PUBLIC_KEY: &public-key ${{ env.SIGNED == 'true' && (vars.MACOS_UPDATE_NEXT_PUBLIC_KEY || vars.MACOS_UPDATE_PUBLIC_KEY) || '' }}
           BRIDGE_KEY: ${{ secrets.MACOS_UPDATE_BRIDGE_KEY }}
-          BRIDGE_REQUIRED: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY != '' }}
           BRIDGE_PUBLIC_KEY: ${{ vars.MACOS_UPDATE_PUBLIC_KEY }}
 
       - name: "🧪 Test"
@@ -104,7 +104,7 @@ jobs:
           MACOS_UPDATE_PRIVATE_KEY: ${{ env.SIGNED == 'true' && secrets.MACOS_UPDATE_PRIVATE_KEY || '' }}
           MACOS_UPDATE_PUBLIC_KEY: *public-key
           MACOS_UPDATE_DOWNLOAD_URL_PREFIX: ${{ inputs.mode == 'preflight' && 'http://127.0.0.1:8765/' || '' }}
-          MACOS_UPDATE_BRIDGE_SIGNER: ${{ inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY && format('{0}/sign_update', runner.temp) || '' }}
+          MACOS_UPDATE_BRIDGE_SIGNER: ${{ env.BRIDGE_REQUIRED == 'true' && format('{0}/sign_update', runner.temp) || '' }}
         run: sh scripts/package.sh "$PACKAGE_VERSION"
       - name: "🧹 Clean Signing"
         if: always() && steps.signing.outputs.keychain != ''
@@ -112,18 +112,28 @@ jobs:
         with:
           keychain: ${{ steps.signing.outputs.keychain }}
       - name: 🔐 Sign the bridge feed for installed clients
-        if: inputs.mode == 'preflight' && vars.MACOS_UPDATE_NEXT_PUBLIC_KEY
+        if: env.BRIDGE_REQUIRED == 'true'
         shell: sh
         env:
           BRIDGE_KEY: ${{ secrets.MACOS_UPDATE_BRIDGE_KEY }}
+          VERSION: ${{ steps.date_info.outputs.version }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -eu
           test -n "$BRIDGE_KEY"
           signer="$RUNNER_TEMP/sign_update"
           test -x "$signer" && test ! -L "$signer" || exit 1
           cp dist/appcast.xml dist/appcast-v2.xml
-          printf '%s' "$BRIDGE_KEY" | "$signer" --ed-key-file - --disable-signing-warning dist/appcast.xml
-          printf '%s' "$BRIDGE_KEY" | "$signer" --ed-key-file - --verify dist/appcast.xml
+          sign_feed() {
+            printf '%s' "$BRIDGE_KEY" | "$signer" --ed-key-file - --disable-signing-warning "$1"
+            printf '%s' "$BRIDGE_KEY" | "$signer" --ed-key-file - --verify "$1"
+          }
+          if [ "$MODE" = release ]; then
+            mkdir dist/upgrade-test
+            sed "s|https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION/|http://127.0.0.1:8765/|g" dist/appcast.xml > dist/upgrade-test/appcast.xml
+            sign_feed dist/upgrade-test/appcast.xml
+          fi
+          sign_feed dist/appcast.xml
           if test -f dist/SHA256SUMS; then
             cd dist
             sed -i '' '/  appcast\.xml$/d' SHA256SUMS
