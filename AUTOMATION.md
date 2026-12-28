@@ -46,7 +46,10 @@ Weekly maintenance updates pins without rewriting triggers. Archived repositorie
 
 ## Shared workflow references
 
-Weekly maintenance pins full commit IDs. It skips repositories without `build-pr.yml`.
+Dependabot groups central GitHub Actions updates on Sundays. Weekly maintenance
+refreshes a repository's full commit pins together only when a referenced workflow,
+nested workflow, shared action or runtime helper changed. Missing history triggers
+a refresh. Repositories without `build-pr.yml` are skipped.
 For new and existing app PRs, it checks the default branch's protection before pushing
 or merging. Only the GitHub Actions `CI` check should be required. A manual run
 reports `Verification` and cannot substitute for a PR build.

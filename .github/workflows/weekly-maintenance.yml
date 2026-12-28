@@ -42,6 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: "🤖 Refresh shared pins and merge verified maintenance PRs"
         shell: sh
@@ -63,6 +64,14 @@ jobs:
             echo 'The default branch advanced. Leaving repository pins unchanged.'
             exit 0
           fi
+
+          # Combine rulesets and classic protection. 15368 is GitHub Actions.
+          only_ci_required() {
+            jq -e '[
+              (.[0][] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | [.context, .integration_id]),
+              (.[1].protection.required_status_checks.checks[] | [.context, .app_id])
+            ] | unique == [["CI", 15368]]' >/dev/null
+          }
 
           sync_shared_workflow_refs() {
             shared_revision=$1
@@ -117,7 +126,7 @@ jobs:
                     gate=app
                     if ! rules=$(gh api "repos/$repository/rules/branches/$default_branch") ||
                        ! protection=$(gh api "repos/$repository/branches/$default_branch") ||
-                       ! printf '[%s,%s]' "$rules" "$protection" | python3 -I .github/scripts/check-app-protection.py; then
+                       ! printf '[%s,%s]' "$rules" "$protection" | only_ci_required; then
                       echo "::error::$repository has inconsistent branch protection."
                       failures=$((failures + 1))
                       continue
@@ -134,15 +143,8 @@ jobs:
                     continue
                   fi
                   changed=false
-                  updated_file="$scratch/updated.yml"
-                  for workflow_file in "$checkout"/.github/workflows/*.yml "$checkout"/.github/workflows/*.yaml; do
-                    [ -f "$workflow_file" ] && [ ! -L "$workflow_file" ] || continue
-                    python3 -I "${GITHUB_WORKSPACE}/.github/scripts/reconcile-workflow-base.py" --pin "${shared_revision}" < "${workflow_file}" > "${updated_file}"
-                    if ! cmp -s "$workflow_file" "$updated_file"; then
-                      mv "$updated_file" "$workflow_file"
-                      changed=true
-                    fi
-                  done
+                  python3 -I "$GITHUB_WORKSPACE/.github/scripts/reconcile-workflow-base.py" --pin "$shared_revision" "$checkout/.github/workflows"
+                  git -C "$checkout" diff --quiet -- .github/workflows || changed=true
 
                   # Only the trusted central script runs. Stage its explicit file list, never the whole checkout.
                   if [ -n "${APP_VERSIONS}" ] && [ "${workflow_refs_only}" != true ]; then

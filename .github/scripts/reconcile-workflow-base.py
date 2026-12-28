@@ -3,15 +3,53 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 PIN = re.compile(
     rb"(?m)^([ \t]*(?:-[ \t]+)?uses:[ \t]+YunaBraska/YunaBraska/\.github/"
-    rb"(?:workflows/[\w.-]+\.ya?ml|actions/(?:[\w.-]+/)*[\w.-]+)@)[0-9a-f]{40}(?=[ \t]*(?:#|\r?$))"
+    rb"(workflows/[\w.-]+\.ya?ml|actions/[\w.-]+(?:/[\w.-]+)*)@)([0-9a-f]{40})(?=[ \t]*(?:#|\r?$))"
 )
 
 
 def git(*args):
     return subprocess.check_output(["git", *args])
+
+
+def dependencies(roots):
+    """Follow local calls in the trusted checkout. Sub-actions share their parent's scripts."""
+    paths = set()
+    while roots:
+        path = Path(".github", *roots.pop().split("/")[:2])
+        if path in paths:
+            continue
+        paths.add(path)
+        if path.parent == Path(".github/workflows") and path.is_file():
+            roots.update(re.findall(r"\.github/(workflows/[\w.-]+\.ya?ml|(?:actions|scripts)/[\w.-]+|product-pages)",
+                                    path.read_text()))
+    return paths
+
+
+def refresh(folder, revision):
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        sys.exit("Expected a full shared commit SHA")
+    files = {p: p.read_bytes() for p in Path(folder).iterdir()
+             if p.suffix in (".yml", ".yaml") and not p.is_symlink() and p.is_file()}
+    pins = {}
+    for data in files.values():
+        for _, name, old in PIN.findall(data):
+            pins.setdefault(old.decode(), set()).add(name.decode())
+    # Advance the whole set together. Missing history must never hide an update.
+    for old, roots in pins.items():
+        if old == revision:
+            continue
+        comparison = subprocess.run(["git", "diff", "--quiet", old, revision, "--", *dependencies(roots)])
+        if comparison.returncode == 0:
+            continue
+        for path, data in files.items():
+            updated = PIN.sub(rb"\g<1>" + revision.encode(), data)
+            if updated != data:
+                path.write_bytes(updated)
+        return
 
 
 def main(base):
@@ -39,8 +77,6 @@ def main(base):
 
 if __name__ == "__main__":
     if sys.argv[1] == "--pin":
-        if len(sys.argv) != 3 or not re.fullmatch("[0-9a-f]{40}", sys.argv[2]):
-            sys.exit("Expected a full shared commit SHA")
-        sys.stdout.buffer.write(PIN.sub(rb"\g<1>" + sys.argv[2].encode("ascii"), sys.stdin.buffer.read()))
+        refresh(sys.argv[3], sys.argv[2])
     else:
         sys.exit(main(sys.argv[1]))
