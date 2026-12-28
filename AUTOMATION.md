@@ -42,8 +42,7 @@ project code or using publishing credentials. This check is not a build result.
 The caller listens for `ready_for_review` even when the commit did not change.
 It gates the entire build call, not the required jobs inside it. Ready PRs use the
 normal path filters and cancel superseded PR runs. Manual builds stay available.
-Weekly pin PRs migrate the original Java and Node callers once. Custom callers
-keep their own triggers. Archived repositories are excluded.
+Weekly maintenance updates pins without rewriting triggers. Archived repositories are excluded.
 
 ## Shared workflow references
 

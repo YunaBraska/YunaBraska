@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
-      - name: "🤖 Merge"
+      - name: "🤖 Refresh shared pins and merge verified maintenance PRs"
         shell: sh
         run: |
           set -eu
@@ -63,24 +63,6 @@ jobs:
             echo 'The default branch advanced. Leaving repository pins unchanged.'
             exit 0
           fi
-
-          # Migrate only the original Java and Node callers during their normal pin update.
-          upgrade_pr_check() {
-            ruby -e '
-              path, revision = ARGV
-              text = File.read(path)
-              exit unless text.match?(%r{^    uses: YunaBraska/YunaBraska/\.github/workflows/wc_(java|node)_build_common\.yml@#{revision}$})
-              exit unless text.include?("  pull_request:\n") && text.include?("\njobs:\n  build:\n")
-              exit if text.match?(/^  draft:|^    if:|ready_for_review/)
-              exit unless text.sub!("    types:\n      - opened\n      - synchronize\n      - reopened\n",
-                                    "    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]\n")
-              text.sub!("  cancel-in-progress: false", "  cancel-in-progress: true")
-              text.sub!("\njobs:\n  build:\n", "\njobs:\n  draft:\n    if: github.event.pull_request.draft\n" \
-                "    permissions:\n      contents: read\n    uses: YunaBraska/YunaBraska/.github/workflows/wc_draft.yml@#{revision}\n\n" \
-                "  build:\n    if: github.event.pull_request.draft != true\n")
-              File.write(path, text)
-            ' "$1" "$2"
-          }
 
           sync_shared_workflow_refs() {
             shared_revision=$1
@@ -156,9 +138,6 @@ jobs:
                   for workflow_file in "$checkout"/.github/workflows/*.yml "$checkout"/.github/workflows/*.yaml; do
                     [ -f "$workflow_file" ] && [ ! -L "$workflow_file" ] || continue
                     python3 -I "${GITHUB_WORKSPACE}/.github/scripts/reconcile-workflow-base.py" --pin "${shared_revision}" < "${workflow_file}" > "${updated_file}"
-                    if [ "${workflow_file##*/}" = build-pr.yml ]; then
-                      upgrade_pr_check "${updated_file}" "${shared_revision}"
-                    fi
                     if ! cmp -s "$workflow_file" "$updated_file"; then
                       mv "$updated_file" "$workflow_file"
                       changed=true
@@ -244,29 +223,20 @@ jobs:
                 echo "$repository#$pr is waiting for its PR build ($build_check)."
                 continue
               fi
-              ready=$(gh pr view "${pr}" --repo "${repository}" --json isDraft,mergeStateStatus,statusCheckRollup \
-                --jq '.isDraft == false and .mergeStateStatus == "CLEAN" and all(.statusCheckRollup[]; if .status then .status == "COMPLETED" and (.conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL")) else .state == "SUCCESS" end)')
-              if [ "${ready}" != true ]; then
-                echo "${repository}#${pr} is not ready under its branch rules."
-                continue
-              fi
-              if [ "${dry_run}" = "true" ]; then
-                echo "Would merge ${repository}#${pr}."
-              elif merge_output=$(gh pr merge "${pr}" --repo "${repository}" --squash --match-head-commit "${commit_sha}" --delete-branch 2>&1); then
-                echo "Merged ${repository}#${pr}."
-              else
-                merge_exit=$?
-                printf 'Merge attempt for %s#%s failed (gh exit %s):\n' "${repository}" "${pr}" "${merge_exit}" >&2
-                printf '%s\n' "${merge_output:-No diagnostic returned by gh.}" | sed 's/^/  gh: /' >&2
-                if state=$(gh pr view "${pr}" --repo "${repository}" --json state,mergeStateStatus --jq '.state + ":" + .mergeStateStatus'); then
-                  case "${state}" in
-                    OPEN:BEHIND|OPEN:BLOCKED|OPEN:DIRTY|OPEN:UNSTABLE|OPEN:UNKNOWN)
-                      echo "${repository}#${pr} is not ready to merge; leaving it open."
-                      continue
-                      ;;
-                  esac
-                fi
-                failures=$((failures + 1))
+              ready_head=$(gh pr view "$pr" --repo "$repository" --json isDraft,headRefOid,mergeStateStatus,statusCheckRollup \
+                --jq 'select(.isDraft == false and .mergeStateStatus == "CLEAN" and
+                  all(.statusCheckRollup[]; if .status then .status == "COMPLETED" and
+                    (.conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL")) else .state == "SUCCESS" end)) | .headRefOid')
+              [ "$ready_head" = "$commit_sha" ] || continue
+              if [ "$dry_run" = true ]; then
+                echo "Would merge $repository#$pr."
+              elif ! gh pr merge "$pr" --repo "$repository" --squash --match-head-commit "$commit_sha" --delete-branch; then
+                # A preceding merge may have invalidated this PR. Never override GitHub protections.
+                state=$(gh pr view "$pr" --repo "$repository" --json state,mergeStateStatus --jq '.state + ":" + .mergeStateStatus') || state=
+                case "$state" in
+                  OPEN:BEHIND|OPEN:BLOCKED|OPEN:DIRTY|OPEN:UNSTABLE|OPEN:UNKNOWN) echo "$repository#$pr remains open ($state)." ;;
+                  *) failures=$((failures + 1)) ;;
+                esac
               fi
             done <<EOF
           ${prs}

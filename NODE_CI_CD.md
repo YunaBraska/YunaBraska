@@ -31,8 +31,6 @@ flowchart LR
   approve pull requests** so the scoped `GITHUB_TOKEN` can open that PR; central
   weekly maintenance merges it on Monday when repository CI is green. See
   [automation ownership](AUTOMATION.md).
-- The legacy Node test and publish reusables are retired; every Node repository
-  uses the four building blocks below.
 
 ## Repository workflows
 
@@ -45,10 +43,16 @@ name: 🧪 CI · Pull Request
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 permissions: {}
 jobs:
+  draft:
+    if: github.event.pull_request.draft
+    permissions:
+      contents: read
+    uses: YunaBraska/YunaBraska/.github/workflows/wc_draft.yml@<FULL_COMMIT_SHA>
   build:
+    if: github.event.pull_request.draft != true
     permissions:
       contents: read
     uses: YunaBraska/YunaBraska/.github/workflows/wc_node_build_common.yml@<FULL_COMMIT_SHA>
@@ -66,9 +70,7 @@ jobs:
   snapshot:
     permissions:
       contents: read
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_node_snapshot.yml@<FULL_COMMIT_SHA>
-    with:
-      ref: ${{ github.sha }}
+    uses: YunaBraska/YunaBraska/.github/workflows/wc_node_build_common.yml@<FULL_COMMIT_SHA>
 ```
 
 ```yml
@@ -148,7 +150,6 @@ updates:
 | Workflow | Purpose |
 | --- | --- |
 | `wc_node_build_common.yml` | Install, build, test, and verify committed generated output. |
-| `wc_node_snapshot.yml` | Build and test merged source without creating a tag or release. |
 | `wc_node_release.yml` | Resolve exact SemVer, decide whether production changed, and build. |
 | `wc_node_create_github_release.yml` | Create the tag and GitHub release after a successful release decision. |
 | `wc_node_update_dependencies.yml` | Update npm dependencies, regenerate `dist`, test, and open one maintenance PR. |
