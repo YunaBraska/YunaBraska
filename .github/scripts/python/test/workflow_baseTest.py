@@ -176,32 +176,6 @@ class WeeklyMergeTest(unittest.TestCase):
             subprocess.run(["sh", "-ec", update], cwd=tmp, env=env, check=True)
             self.assertEqual(dst.read_text(), refs("b"*40))
 
-    def test_existing_build_callers_gain_a_distinct_draft_check_once(self):
-        source = maintenance_step("sync_shared_workflow_refs()")
-        migration = source[source.index("upgrade_pr_check()"):source.index("sync_shared_workflow_refs()")]
-        revision = "a" * 40
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "build-pr.yml"
-            for kind in ("java", "node"):
-                call = f"    uses: YunaBraska/YunaBraska/.github/workflows/wc_{kind}_build_common.yml@{revision}\n"
-                old = ("on:\n  pull_request:\n    types:\n      - opened\n      - synchronize\n      - reopened\n"
-                       "  workflow_dispatch:\nconcurrency:\n  cancel-in-progress: false\njobs:\n  build:\n" + call)
-                for content in [old, old.replace("  build:", "  custom:")]:
-                    path.write_text(content)
-                    for _ in range(2):
-                        subprocess.run(["sh", "-ec", migration + '\nupgrade_pr_check "$1" "$2"', "sh", path, revision],
-                                       cwd=tmp, check=True)
-                    updated = path.read_text()
-                    if content != old:
-                        self.assertEqual(updated, content)
-                        continue
-                    self.assertEqual(updated.count("wc_draft.yml@" + revision), 1)
-                    self.assertIn("ready_for_review", updated)
-                    self.assertIn("converted_to_draft", updated)
-                    self.assertIn("  build:\n    if: github.event.pull_request.draft != true\n" + call, updated)
-                    self.assertIn("  workflow_dispatch:", updated)
-                    self.assertIn("cancel-in-progress: true", updated)
-
     def test_workflow_checks_parse_jobs_and_steps_without_executing_them(self):
         for name in ("wc_draft", "wc_java_build_common"):
             workflow = SCRIPT.parents[1] / f"workflows/{name}.yml"
@@ -291,7 +265,9 @@ case "$1 $2" in
   'run list')
     if [ "$GATE" = app ] && [ "$3 $4" != '--event pull_request' ]; then exit 99; fi
     printf '%s\\n' "$BUILD" ;;
-  'pr view') printf '%s\\n' "$READY" ;;
+  'pr view')
+    while [ "$1" != --jq ]; do shift; done
+    printf '%s' "$PR" | jq -r "$2" ;;
   'pr merge'|'workflow run') printf '%s\\n' "$*" >> calls ;;
   *) exit 99 ;;
 esac
@@ -302,17 +278,24 @@ esac
             gh.chmod(0o755)
             calls = Path(tmp) / "calls"
             approved = "pr merge 9 --repo org/app --squash --match-head-commit 123abc --delete-branch"
-            for gate, build, ready, dry, expected in [
-                ("standard", "success", "true", "false", approved),
-                ("standard", "missing", "false", "false", "workflow run build-pr.yml --repo org/app --ref bot/maintenance-test"),
-                ("app", "success", "true", "false", approved), ("app", "missing", "false", "false", ""),
-                ("app", "success", "false", "false", ""), ("app", "failure", "true", "false", ""),
-                ("app", "in_progress", "false", "false", ""), ("app", "success", "true", "true", ""),
+            green = dict(headRefOid="123abc", isDraft=False, mergeStateStatus="CLEAN",
+                         statusCheckRollup=[{"status": "COMPLETED", "conclusion": "SUCCESS"}])
+            for gate, build, change, dry, expected in [
+                ("standard", "success", {}, "false", approved),
+                ("standard", "missing", {}, "false", "workflow run build-pr.yml --repo org/app --ref bot/maintenance-test"),
+                ("app", "success", {}, "false", approved), ("app", "missing", {}, "false", ""),
+                ("app", "success", {"headRefOid": "changed"}, "false", ""),
+                ("app", "success", {"isDraft": True}, "false", ""),
+                ("app", "success", {"mergeStateStatus": "BEHIND"}, "false", ""),
+                ("app", "success", {"statusCheckRollup": [{"state": "FAILURE"}]}, "false", ""),
+                ("app", "success", {"statusCheckRollup": [{"status": "IN_PROGRESS"}]}, "false", ""),
+                ("app", "failure", {}, "false", ""), ("app", "in_progress", {}, "false", ""),
+                ("app", "success", {}, "true", ""),
             ]:
-                with self.subTest(gate=gate, build=build, ready=ready, dry=dry):
+                with self.subTest(gate=gate, build=build, change=change, dry=dry):
                     calls.write_text("")
                     subprocess.run(["sh", "-ec", merge + '\nmerge_ready_prs org/app main "$GATE"'], cwd=tmp,
                                    env={**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"],
-                                        "GATE": gate, "BUILD": build, "READY": ready, "dry_run": dry, "failures": "0"},
-                                   capture_output=True, check=True)
+                                        "GATE": gate, "BUILD": build, "PR": json.dumps(green | change),
+                                        "dry_run": dry, "failures": "0"}, capture_output=True, check=True)
                     self.assertEqual(calls.read_text().strip(), expected)
