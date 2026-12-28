@@ -150,13 +150,22 @@ class StoreCandidateTest(unittest.TestCase):
 
     def test_universal_ios_review_needs_processed_images_for_both_families(self):
         self.env["PLATFORM"] = "IOS"
-        screens = {"APP_IPHONE_61": "COMPLETE", "APP_IPAD_PRO_3GEN_129": "FAILED"}
+        screens = {"APP_IPHONE_67": "COMPLETE", "APP_IPAD_PRO_3GEN_129": "FAILED"}
         with self.assertRaisesRegex(SystemExit, "iPad"):
             self.review("true", screens=screens)
         self.assertNotIn("PATCH", self.requests)
         screens["APP_IPAD_PRO_3GEN_129"] = "COMPLETE"
         self.review(screens=screens)
+        self.review(screens={"APP_IPHONE_65": "COMPLETE", "APP_IPAD_PRO_3GEN_129": "COMPLETE"})
         self.assertIn("App Privacy", self.output.getvalue())
+        self.assertNotIn("PATCH", self.requests)
+
+    def test_optional_ios_screenshots_cannot_replace_the_required_large_displays(self):
+        self.env["PLATFORM"] = "IOS"
+        for phone, tablet, missing in (("APP_IPHONE_61", "APP_IPAD_PRO_3GEN_129", "iPhone"),
+                                       ("APP_IPHONE_67", "APP_IPAD_PRO_3GEN_11", "iPad")):
+            with self.subTest(missing=missing), self.assertRaisesRegex(SystemExit, missing):
+                self.review("true", screens={phone: "COMPLETE", tablet: "COMPLETE"})
         self.assertNotIn("PATCH", self.requests)
 
     def test_no_batch_submission_replay_or_compliance_guess(self):

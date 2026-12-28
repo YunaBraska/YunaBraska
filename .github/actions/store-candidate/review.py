@@ -22,18 +22,19 @@ def check_listing(env, app):
     locale = next((item["id"] for item in locales if item["attributes"]["locale"] == primary), None)
     if not locale:
         raise SystemExit(f"Missing primary listing for {primary}.")
-    # Both iOS products support iPad. Check family coverage, not Apple's changing resolution rules.
-    missing = {"MAC_OS": {"APP_DESKTOP": "Mac"},
-               "IOS": {"APP_IPHONE_": "iPhone", "APP_IPAD_": "iPad"}}[platform]
+    # Apple's large iPhone sets substitute for each other. Smaller sets are optional.
+    # https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/
+    missing = {"MAC_OS": {"Mac": {"APP_DESKTOP"}},
+               "IOS": {"iPhone": {"APP_IPHONE_65", "APP_IPHONE_67"}, "iPad": {"APP_IPAD_PRO_3GEN_129"}}}[platform]
     for group in apple(env, f"appStoreVersionLocalizations/{locale}/appScreenshotSets", {"limit": 50}):
         display = group["attributes"]["screenshotDisplayType"]
-        family = next((prefix for prefix in missing if display.startswith(prefix)), None)
+        family = next((name for name, displays in missing.items() if display in displays), None)
         if family:
             shots = apple(env, f"appScreenshotSets/{group['id']}/appScreenshots")
             if any((shot["attributes"].get("assetDeliveryState") or {}).get("state") == "COMPLETE" for shot in shots):
                 del missing[family]
     if missing:
-        raise SystemExit(f"Missing processed {primary} screenshots: {', '.join(missing.values())}.")
+        raise SystemExit(f"Missing processed {primary} screenshots: {', '.join(missing)}.")
     print(f"{platform} {version}: processed screenshots found for {primary}.")
     return target
 
