@@ -136,16 +136,15 @@ class SigningScopeTest(unittest.TestCase):
                 self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_builds_share_job_scoped_signing_and_always_clean_up(self):
-        for workflow in ("wc_cpp_macos_build", "wc_swift_build_common", "wc_dotnet_build_native"):
+        for workflow in ("wc_cpp_macos_build", "wc_swift_build_common"):
             with self.subTest(workflow=workflow):
                 source = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text()
                 self.assertIn("uses: $/.github/actions/apple-signing", source)
                 self.assertIn("MACOS_SIGNING_KEYCHAIN", source)
                 cleanup = "uses: $/.github/actions/apple-signing/cleanup"
                 self.assertRegex(source, r"if: always\(\) && steps.signing.outputs.keychain != ''\s+" + re.escape(cleanup))
-                if workflow != "wc_dotnet_build_native":
-                    steps = ["🧪 Test", "id: signing", "📦 Package", cleanup, "📦 Upload Build Artifact"]
-                    self.assertEqual(sorted(steps, key=source.index), steps)
+                steps = ["🧪 Test", "id: signing", "📦 Package", cleanup, "📦 Upload Build Artifact"]
+                self.assertEqual(sorted(steps, key=source.index), steps)
                 self.assertNotIn("security create-keychain", source)
                 self.assertNotIn("security default-keychain", source)
                 self.assertNotIn("security list-keychains", source)

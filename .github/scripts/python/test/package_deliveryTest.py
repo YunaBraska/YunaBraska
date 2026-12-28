@@ -93,7 +93,7 @@ class PackageDelivery(unittest.TestCase):
                     self.assertNotEqual(original, key())
 
     def test_publisher_gets_the_checked_out_revision_even_for_a_custom_ref(self):
-        for kind in ("java", "dotnet", "node"):
+        for kind in ("java", "node"):
             with self.subTest(kind=kind):
                 job, = jobs(kind + "_build_common").values()
                 checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
@@ -101,13 +101,12 @@ class PackageDelivery(unittest.TestCase):
                 self.assertEqual(job["outputs"]["commit_sha"], "${{ steps." + checkout["id"] + ".outputs.commit }}")
 
     def test_date_versions_come_from_the_same_action_as_app_versions(self):
-        for kind in ("java", "dotnet"):
-            job, = jobs(kind + "_build_common").values()
-            self.assertEqual("$/.github/actions/app-version",
-                             next(s["uses"] for s in job["steps"] if s.get("id") == "date_info"))
+        job, = jobs("java_build_common").values()
+        self.assertEqual("$/.github/actions/app-version",
+                         next(s["uses"] for s in job["steps"] if s.get("id") == "date_info"))
 
     def test_all_package_workflows_use_the_same_change_gate(self):
-        for kind, job in [("java", "plan"), ("node", "version"), ("dotnet", "mode")]:
+        for kind, job in [("java", "plan"), ("node", "version")]:
             step = next(s for s in jobs(kind + "_release")[job]["steps"] if s.get("id") == "impact")
             self.assertEqual(step["uses"], "$/.github/actions/app-version/impact")
             self.assertEqual(step["with"]["force"], "${{ inputs.force }}")

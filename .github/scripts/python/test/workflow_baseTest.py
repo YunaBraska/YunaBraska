@@ -44,6 +44,8 @@ class WorkflowBaseTest(unittest.TestCase):
         return subprocess.run([sys.executable, SCRIPT, "main"], cwd=self.repo, capture_output=True)
 
     def test_effective_protection_requires_the_single_actions_gate(self):
+        step = maintenance_step("only_ci_required()")
+        verify = step[step.index("only_ci_required()"):step.index("sync_shared_workflow_refs()")]
         for rules, classic, valid in [
             (["CI"], [], True), ([], ["CI"], True), ([], [], False),
             (["CI"], ["build / build"], False), (["CI", "build / macos"], [], False),
@@ -55,7 +57,7 @@ class WorkflowBaseTest(unittest.TestCase):
                     "strict_required_status_checks_policy": True,
                     "required_status_checks": [{"context": name, "integration_id": 15368} for name in rules]}}]
                 branch = {"protection": {"required_status_checks": {"checks": checks(classic)}}}
-                check = subprocess.run([sys.executable, SCRIPT.with_name("check-app-protection.py")],
+                check = subprocess.run(["sh", "-ec", verify + "only_ci_required"],
                                        input=json.dumps([effective, branch]), text=True, capture_output=True)
                 self.assertEqual(check.returncode == 0, valid, check.stderr)
 
@@ -155,26 +157,51 @@ gh() {
         self.assertIn("mode: feature", self.path.read_text())
         self.assertTrue((self.repo / "README.md").is_file())
 
-
-class WeeklyMergeTest(unittest.TestCase):
-    def test_shared_refs_update_together_and_preserve_other_actions_and_comments(self):
+    def test_only_used_workflows_and_their_dependencies_refresh_pins(self):
         step = maintenance_step("sync_shared_workflow_refs()")
-        update = next(line.strip() for line in step.splitlines() if '"${workflow_file}" > "${updated_file}"' in line)
+        update = step[step.index("changed=false"):step.index("# Only the trusted central script")]
         prefix = "YunaBraska/YunaBraska/.github/"
+        self.path.write_text("uses: ./.github/workflows/sign.yml\n")
+        self.path.with_name("sign.yml").write_text("uses: $/.github/actions/apple-signing/installer\n")
+        keychain = self.repo / ".github/actions/apple-signing/keychain.sh"
+        keychain.parent.mkdir(parents=True)
+        keychain.write_text("v1")
 
         def refs(revision):
-            return (f"  uses: {prefix}workflows/wc_macos_app_store.yml@{revision}\n" +
-                    "".join(f"  - uses: {prefix}actions/apple-signing{suffix}@{revision} # signed\n"
-                            for suffix in ("", "/installer", "/cleanup")) +
+            return (f"  uses: {prefix}workflows/build.yml@{revision} # signed\n" +
+                    f"  - uses: {prefix}actions/app-check@{revision}\n"
+                    f"  - uses: {prefix}actions/cache/setup@{revision}\n"
                     f"  - uses: {prefix}actions/apple-signing@main\n  - uses: actions/checkout@{'a'*40}\n")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            src, dst = Path(tmp) / "build.yml", Path(tmp) / "output.yml"
-            src.write_text(refs("a"*40))
-            env = dict(PATH=os.environ["PATH"], workflow_file=str(src), updated_file=str(dst),
-                       GITHUB_WORKSPACE=str(SCRIPT.parents[2]), shared_revision="b"*40)
-            subprocess.run(["sh", "-ec", update], cwd=tmp, env=env, check=True)
-            self.assertEqual(dst.read_text(), refs("b"*40))
+        def revision():
+            self.git("add", ".")
+            self.git("commit", "-qm", "central")
+            return self.git("rev-parse", "HEAD")
+
+        old = revision()
+        with tempfile.TemporaryDirectory() as checkout:
+            subprocess.run(["git", "init", "-q", checkout], check=True)
+            src = Path(checkout) / ".github/workflows/build.yml"
+            src.parent.mkdir(parents=True)
+            src.write_text(refs(old))
+            subprocess.run(["git", "-C", checkout, "add", "."], check=True)
+            self.path.with_name("java.yml").write_text("jobs: {}")
+            external = Path(checkout) / "external"
+            external.write_text(refs(old))
+            src.with_name("link.yaml").symlink_to(external)
+            for change in (None, keychain):
+                if change:
+                    change.write_text("v2")
+                head = revision()
+                env = dict(PATH=os.environ["PATH"], checkout=checkout,
+                           GITHUB_WORKSPACE=str(SCRIPT.parents[2]), shared_revision=head)
+                changed = subprocess.check_output(["sh", "-ec", update + 'echo "$changed"'], cwd=self.repo, env=env)
+                self.assertEqual(changed.strip(), b"true" if change else b"false")
+                self.assertEqual(src.read_text(), refs(head if change else old))
+                self.assertEqual(external.read_text(), refs(old))
+
+
+class WeeklyMergeTest(unittest.TestCase):
 
     def test_workflow_checks_parse_jobs_and_steps_without_executing_them(self):
         for name in ("wc_draft", "wc_java_build_common"):
@@ -213,7 +240,7 @@ class WeeklyMergeTest(unittest.TestCase):
             action.mkdir(parents=True)
             (app / "release.yml").write_text("jobs:\n  sign:\n    steps:\n"
                 "      - uses: YunaBraska/YunaBraska/.github/actions/apple-signing/sparkle@" + "a"*40 + "\n")
-            check = ["ruby", validator, app, Path(tmp) / "workflows", "a"*40]
+            check = ["ruby", validator, app, Path(tmp) / "workflows", "b"*40]
             result = subprocess.run(check, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("release.yml: sign -> missing actions/apple-signing/sparkle", result.stderr)
@@ -249,7 +276,7 @@ class WeeklyMergeTest(unittest.TestCase):
                                         "\n    with:\n      store_build: true\n")
             def validate(call):
                 (target / "windows.yml").write_text("on:\n  workflow_call:\n" + call)
-                return subprocess.run(["ruby", validator, str(app), str(target), "a"*40], capture_output=True)
+                return subprocess.run(["ruby", validator, str(app), str(target), "b"*40], capture_output=True)
             self.assertNotEqual(validate("").returncode, 0)
             accepts_store = "    inputs:\n      store_build: {type: boolean}\n"
             self.assertEqual(validate(accepts_store).returncode, 0)

@@ -10,10 +10,8 @@ on:
       - .github/workflows/wc_java*.yml
       - .github/workflows/wc_node*.yml
       - .github/actions/maintenance-pr/**
-      - .github/workflows/wc_dotnet_release.yml
       - .github/actions/app-version/**
       - .github/workflows/wc_snap_package.yml
-      - .github/workflows/wc_dotnet_build_common.yml
       - .github/scripts/python/test/package_deliveryTest.py
       - .github/workflows/weekly-maintenance.yml
       - .github/workflows/weekly-releases.yml
@@ -26,7 +24,6 @@ on:
       - .github/workflows/test-weekly-maintenance.yml
       - .github/scripts/reconcile-workflow-base.py
       - .github/scripts/check-workflow-calls.rb
-      - .github/scripts/check-app-protection.py
       - .github/scripts/python/test/workflow_baseTest.py
 
 permissions:

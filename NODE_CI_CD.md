@@ -105,7 +105,7 @@ jobs:
     if: ${{ needs.release.outputs.release == 'true' }}
     permissions:
       contents: write
-    uses: YunaBraska/YunaBraska/.github/workflows/wc_node_create_github_release.yml@<FULL_COMMIT_SHA>
+    uses: YunaBraska/YunaBraska/.github/workflows/wc_github_create_release.yml@<FULL_COMMIT_SHA>
     with:
       commit_sha: ${{ needs.release.outputs.commit_sha }}
       version: ${{ needs.release.outputs.version }}
@@ -151,5 +151,5 @@ updates:
 | --- | --- |
 | `wc_node_build_common.yml` | Install, build, test, and verify committed generated output. |
 | `wc_node_release.yml` | Resolve exact SemVer, decide whether production changed, and build. |
-| `wc_node_create_github_release.yml` | Create the tag and GitHub release after a successful release decision. |
+| `wc_github_create_release.yml` | Create the tag and GitHub release after a successful release decision. |
 | `wc_node_update_dependencies.yml` | Update npm dependencies, regenerate `dist`, test, and open one maintenance PR. |

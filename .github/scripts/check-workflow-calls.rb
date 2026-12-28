@@ -3,8 +3,8 @@ require "yaml"
 
 app, shared, revision = ARGV
 prefix = "YunaBraska/YunaBraska/.github/"
-action = %r{\A#{Regexp.escape(prefix)}(actions/[\w./-]+)@#{Regexp.escape(revision)}\z}
-workflow_call = %r{\A#{Regexp.escape(prefix)}workflows/([\w.-]+\.ya?ml)@#{Regexp.escape(revision)}\z}
+action = %r{\A#{Regexp.escape(prefix)}(actions/[\w./-]+)@[0-9a-f]{40}\z}
+workflow_call = %r{\A#{Regexp.escape(prefix)}workflows/([\w.-]+\.ya?ml)@[0-9a-f]{40}\z}
 actions = Dir.glob("actions/**/action.{yml,yaml}", base: File.dirname(shared)).map { |file| File.dirname(file) }
 contracts = {}
 products = []

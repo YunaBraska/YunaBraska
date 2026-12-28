@@ -163,7 +163,7 @@ A successful Central deployment does not mean that indexing has finished.
 
 ## Snapshot contract
 
-Every repository follows one boundary: a snapshot is a build and package channel, never a public release channel. It has no Git tag, GitHub release, Homebrew update or public store release. Java's shared workflow defaults to a snapshot. Only `release.yml` can request a stable version. Java snapshots deploy their stable `*-SNAPSHOT` coordinate to Maven Central's snapshot endpoint and GitHub Packages; Maven metadata advances to the latest snapshot. Swift and .NET snapshots have no shared package registry, so they retain their build or native archives as one-day Actions artifacts. The [weekly release dispatcher](AUTOMATION.md#audit-boundary) checks for release-relevant changes after maintenance. Manual releases remain available.
+Every repository follows one boundary: a snapshot is a build and package channel, never a public release channel. It has no Git tag, GitHub release, Homebrew update or public store release. Java's shared workflow defaults to a snapshot. Only `release.yml` can request a stable version. Java snapshots deploy their stable `*-SNAPSHOT` coordinate to Maven Central's snapshot endpoint and GitHub Packages; Maven metadata advances to the latest snapshot. Swift snapshots have no shared package registry, so they retain their build or native archives as one-day Actions artifacts. The [weekly release dispatcher](AUTOMATION.md#audit-boundary) checks for release-relevant changes after maintenance. Manual releases remain available.
 
 A GitHub version with a hyphen is a pre-release.
 
