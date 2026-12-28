@@ -90,8 +90,11 @@ class StoreCandidateTest(unittest.TestCase):
     def test_exact_snapshot_can_be_reused(self):
         self.assertEqual(self.resolve(), "73")
 
-    def review(self, submit="false", items=1, ready=True):
+    def review(self, submit="false", items=1, ready=True, screens=None, primary="en-US", version="2026.1.2",
+               draft_version="789"):
         self.env.update(SUBMIT=submit, EXPECTED_BUILD="73")
+        if screens is None:
+            screens = {"APP_DESKTOP": "COMPLETE"}
         def request(req, timeout):
             url = urlsplit(req.full_url)
             self.assertEqual(url.hostname, "api.appstoreconnect.apple.com")
@@ -101,13 +104,25 @@ class StoreCandidateTest(unittest.TestCase):
             self.requests.append(req.get_method())
             if url.path == "/v1/apps":
                 return self.request(req, timeout)
-            if url.path == "/v1/reviewSubmissions":
+            if url.path == "/v1/apps/42":
+                data = {"attributes": {"primaryLocale": primary}}
+            elif url.path == "/v1/apps/42/appStoreVersions":
+                params = parse_qs(url.query)
+                self.assertEqual(params["filter[platform]"], [self.env["PLATFORM"]])
+                self.assertEqual(params["filter[versionString]"], ["2026.1.2"])
+                data = [{"id": "789", "attributes": {"platform": self.env["PLATFORM"], "versionString": version}}]
+            elif url.path == "/v1/appStoreVersions/789/appStoreVersionLocalizations":
+                data = [{"id": "en", "attributes": {"locale": "en-US"}}]
+            elif url.path == "/v1/appStoreVersionLocalizations/en/appScreenshotSets":
+                data = [{"id": kind, "attributes": {"screenshotDisplayType": kind}} for kind in screens]
+            elif url.path.startswith("/v1/appScreenshotSets/"):
+                self.assertTrue(url.path.endswith("/appScreenshots"))
+                data = [{"attributes": {"assetDeliveryState": {"state": screens[url.path.split("/")[3]]}}}]
+            elif url.path == "/v1/reviewSubmissions":
                 self.assertEqual(parse_qs(url.query)["filter[app]"], ["42"])
                 data = [{"id": "456", "attributes": {"state": "READY_FOR_REVIEW"}}] if ready else []
             elif url.path == "/v1/reviewSubmissions/456/items":
-                data = [{"relationships": {"appStoreVersion": {"data": {"id": "789"}}}}] * items
-            elif url.path == "/v1/appStoreVersions/789":
-                data = {"attributes": {"versionString": "2026.1.2", "platform": "MAC_OS"}}
+                data = [{"relationships": {"appStoreVersion": {"data": {"id": draft_version}}}}] * items
             elif url.path == "/v1/appStoreVersions/789/build":
                 data = {"attributes": self.build}
             else:
@@ -126,8 +141,35 @@ class StoreCandidateTest(unittest.TestCase):
         self.review("true")
         self.assertEqual(self.requests.count("PATCH"), 1)
 
+    def test_preview_finds_missing_images_before_a_review_draft_exists(self):
+        for options, message in ((dict(screens={}), "Mac"), (dict(primary="de-DE"), "de-DE"),
+                                 (dict(version="2025.9.9"), "2026.1.2")):
+            with self.subTest(options=options), self.assertRaisesRegex(SystemExit, message):
+                self.review(ready=False, **options)
+        self.assertNotIn("PATCH", self.requests)
+
+    def test_universal_ios_review_needs_processed_images_for_both_families(self):
+        self.env["PLATFORM"] = "IOS"
+        screens = {"APP_IPHONE_67": "COMPLETE", "APP_IPAD_PRO_3GEN_129": "FAILED"}
+        with self.assertRaisesRegex(SystemExit, "iPad"):
+            self.review("true", screens=screens)
+        self.assertNotIn("PATCH", self.requests)
+        screens["APP_IPAD_PRO_3GEN_129"] = "COMPLETE"
+        self.review(screens=screens)
+        self.review(screens={"APP_IPHONE_65": "COMPLETE", "APP_IPAD_PRO_3GEN_129": "COMPLETE"})
+        self.assertIn("App Privacy", self.output.getvalue())
+        self.assertNotIn("PATCH", self.requests)
+
+    def test_optional_ios_screenshots_cannot_replace_the_required_large_displays(self):
+        self.env["PLATFORM"] = "IOS"
+        for phone, tablet, missing in (("APP_IPHONE_61", "APP_IPAD_PRO_3GEN_129", "iPhone"),
+                                       ("APP_IPHONE_67", "APP_IPAD_PRO_3GEN_11", "iPad")):
+            with self.subTest(missing=missing), self.assertRaisesRegex(SystemExit, missing):
+                self.review("true", screens={phone: "COMPLETE", tablet: "COMPLETE"})
+        self.assertNotIn("PATCH", self.requests)
+
     def test_no_batch_submission_replay_or_compliance_guess(self):
-        for case in (dict(items=2), dict(ready=False)):
+        for case in (dict(items=2), dict(ready=False), dict(draft_version="another")):
             with self.assertRaises(SystemExit):
                 self.review("true", **case)
         for change in (dict(version="74"), dict(expired=True), dict(usesNonExemptEncryption=None),
