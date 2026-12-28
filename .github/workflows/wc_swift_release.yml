@@ -83,7 +83,10 @@ jobs:
           tag=$(gh release view --json tagName,isDraft,isPrerelease \
             --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
           test -n "$tag"
-          gh release download "$tag" --dir "$root" --pattern appcast.xml
+          gh release download "$tag" --dir "$root" --pattern 'appcast*.xml'
+          if test -f "$root/appcast-v2.xml"; then
+            mv "$root/appcast-v2.xml" "$root/appcast.xml"
+          fi
           asset=$(python3 workflows/.github/scripts/macos/sparkle-upgrade.py --read-feed "$root/appcast.xml")
           gh release download "$tag" --dir "$root" --pattern "$asset"
       - name: 🧪 Install update and verify the existing profile

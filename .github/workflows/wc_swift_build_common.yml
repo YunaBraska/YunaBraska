@@ -134,9 +134,20 @@ jobs:
             sign_feed dist/upgrade-test/appcast.xml
           fi
           sign_feed dist/appcast.xml
-          if test -f dist/SHA256SUMS; then
-            cd dist
-            sed -i '' '/  appcast\.xml$/d' SHA256SUMS
+
+      - name: 📥 Keep the signed update for older installations
+        if: env.BRIDGE_REQUIRED == 'true' || (inputs.mode == 'release' && hashFiles('dist/appcast-v2.xml') != '')
+        shell: sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cd dist
+          if test "$BRIDGE_REQUIRED" != true; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern appcast.xml
+          fi
+          if test -f SHA256SUMS; then
+            sed -i '' -E '/  appcast(-v2)?\.xml$/d' SHA256SUMS
             shasum -a 256 appcast.xml appcast-v2.xml >> SHA256SUMS
             shasum -a 256 -c SHA256SUMS
           fi

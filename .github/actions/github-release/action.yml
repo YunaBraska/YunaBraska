@@ -73,6 +73,8 @@ runs:
                      and not p.is_symlink() and p.resolve() != note_path}
             if not files:
                 sys.exit("No release assets found")
+            if "appcast-v2.xml" in files and "appcast.xml" not in files:
+                sys.exit("Missing Sparkle bridge for older clients")
 
         def github(path, query, *flags):
             return subprocess.check_output(["gh", "api", f"repos/{repo}/{path}", *flags, "--jq", query],
@@ -116,6 +118,19 @@ runs:
                     if len(items) != 1:
                         sys.exit(f"{name}: expected one Sparkle update")
                     url = items[0].get("url", "")
+                    # Older clients must receive the original signed bridge, not a newly signed feed.
+                    if name == "appcast.xml" and "appcast-v2.xml" in files and not url.startswith(base):
+                        releases = f"https://github.com/{repo}/releases/download/"
+                        prior, _, dmg = url.removeprefix(releases).partition("/")
+                        if not url.startswith(releases) or not re.fullmatch(rf"{number}\.{number}\.{number}", prior):
+                            sys.exit("Invalid Sparkle bridge URL")
+                        release = json.loads(github(f"releases/tags/{prior}", "."))
+                        original = {a["name"]: a for a in release["assets"]}
+                        if release["draft"] or release["prerelease"] or "appcast-v2.xml" not in original or \
+                                original.get(name, {}).get("digest") != uploaded[name] or not dmg.endswith(".dmg") or \
+                                dmg not in original or str(original[dmg]["size"]) != items[0].get("length"):
+                            sys.exit("Expected the original Sparkle bridge and its published disk image")
+                        continue
                     asset = files.get(url.removeprefix(base))
                     if not url.startswith(base) or not asset or asset.suffix not in (".dmg", ".zip") or \
                             items[0].get("length") != str(asset.stat().st_size):

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,15 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class SparkleTransitionTest(unittest.TestCase):
+    def test_preflight_serves_the_current_feed_after_rotation(self):
+        select = runpy.run_path(str(ROOT / ".github/scripts/macos/sparkle-upgrade.py"))["prepare_candidate"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            feed = '<rss><channel><item><enclosure url="http://127.0.0.1:8765/App.dmg"/></item></channel></rss>'
+            (root / "appcast-v2.xml").write_text(feed)
+            self.assertEqual(root / "App.dmg", select(root))
+            self.assertEqual(feed, (root / "appcast.xml").read_text())
+
     def test_release_checks_the_exact_bridge_payload_without_publishing_a_local_feed(self):
         select = runpy.run_path(str(ROOT / ".github/scripts/macos/sparkle-upgrade.py"))["prepare_candidate"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -184,6 +194,11 @@ if args[:2] == ["release", "view"]:
         finish()
     finish(1, "HTTP 404: release not found")
 if args[0] == "api":
+    if args[1] == "repos/example/app/releases/tags/2026.11.9":
+        print(json.dumps({"draft": False, "prerelease": False, "assets": [
+            {"name": "appcast.xml", "digest": state["original"]},
+            {"name": "appcast-v2.xml"}, {"name": "old.dmg", "size": 42}]}))
+        finish()
     if "/releases?" in args[1]:
         assert "--paginate" in args and state["version"] in args[-1]
         if state["existing"]:
@@ -289,7 +304,7 @@ class CanonicalReleaseTest(unittest.TestCase):
 
     def publish(self, custom_token=None, historical=False, fail_upload=False, existing_tag=False, version=VERSION,
                 assets=True, notes_file="", notes_prefix="", corrupt=False, destination="app.dmg", length=15,
-                existing="", tag_error=False, lost_reply=False, tag_revision=REVISION):
+                existing="", tag_error=False, lost_reply=False, tag_revision=REVISION, bridge=None):
         workflow = "wc_github_create_release.yml" if custom_token is None else "wc_app_delivery.yml"
         caller = (ROOT / ".github/workflows" / workflow).read_text()
         publication = caller.split("uses: $/.github/actions/github-release\n", 1)[1]
@@ -331,11 +346,22 @@ class CanonicalReleaseTest(unittest.TestCase):
                 (directory / "dist/appcast.xml").write_text(
                     f'<rss><channel><item><enclosure length="{length}" url="https://github.com/example/app/releases/'
                     f'download/{version}/{destination}"/></item></channel></rss>')
+                if bridge:
+                    old = directory / "dist/appcast.xml"
+                    old.rename(directory / "dist/appcast-v2.xml")
+                    old.write_text('<rss><channel><item><enclosure length="42" url="https://github.com/'
+                                   'example/app/releases/download/2026.11.9/old.dmg"/></item></channel></rss>')
+                    original = "sha256:" + hashlib.sha256(old.read_bytes()).hexdigest()
+                    if bridge == "changed":
+                        old.write_text(old.read_text() + "\n")
+                    if bridge == "missing":
+                        old.unlink()
                 if notes_file:
                     (directory / "dist" / notes_file).write_text("release notes")
             state_file = directory / "state.json"
             state_file.write_text(json.dumps({
                 "accepted_token": "publisher-token" if historical else "github-token",
+                "original": original if bridge else None,
                 "tag": existing_tag or bool(existing), "tag_revision": tag_revision,
                 "draft": existing == "draft", "published": existing == "public",
                 "existing": existing, "version": version, "tag_error": tag_error, "lost_reply": lost_reply,
@@ -362,6 +388,14 @@ class CanonicalReleaseTest(unittest.TestCase):
                 result, state = self.publish("publisher-token", historical=True, **defect)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(state["published"] or state["draft"] or state["tag"])
+
+    def test_only_the_original_bridge_may_accompany_a_current_v2_update(self):
+        for bridge, valid in (("original", True), ("changed", False), ("missing", False)):
+            with self.subTest(bridge=bridge):
+                result, state = self.publish(bridge=bridge)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                self.assertEqual(state["published"], valid)
+                self.assertFalse(state["draft"])
 
     def test_historical_revision_uses_installation_token(self):
         result, state = self.publish("publisher-token", historical=True)

@@ -83,6 +83,8 @@ def check_update_keys(current, candidate, staged, same_certificate):
 def prepare_candidate(directory):
     # This is the disposable runner's copy, never the artifact sent to the publisher.
     feed = directory / FEED
+    if not feed.exists():
+        (directory / "appcast-v2.xml").rename(feed)
     local = directory / "upgrade-test" / FEED
     if local.exists():
         require(asset_name(local, loopback=True) == asset_name(feed), "Upgrade test targets a different payload")
@@ -153,6 +155,8 @@ def upgrade(baseline, candidate, profile, report):
         require(identifier == new["CFBundleIdentifier"], "The update changes bundle identity")
         require(old_signature["TeamIdentifier"] == new_signature["TeamIdentifier"], "The Developer ID team changed")
         staged = os.environ.get("MACOS_UPDATE_NEXT_PUBLIC_KEY", "")
+        if not staged:
+            require(old["SUFeedURL"] == new["SUFeedURL"], "Unexpected change to the signed update URL")
         same_certificate = False
         if staged:
             check_bridge(candidate, old["SUFeedURL"], new["SUFeedURL"])
