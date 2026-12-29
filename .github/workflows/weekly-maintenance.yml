@@ -148,7 +148,7 @@ jobs:
 
                   # Only the trusted central script runs. Stage its explicit file list, never the whole checkout.
                   if [ -n "${APP_VERSIONS}" ] && [ "${workflow_refs_only}" != true ]; then
-                    if ! updates=$(cd "${checkout}" && printf '%s' "${APP_VERSIONS}" | python3 -I "${GITHUB_WORKSPACE}/.github/scripts/app-dependencies.py" apply "${repository}"); then
+                    if ! updates=$(cd "${checkout}" && printf '%s' "${APP_VERSIONS}" | python3 -I "${GITHUB_WORKSPACE}/.github/scripts/app-dependencies.py" apply); then
                       echo "::error::Dependency refresh failed for ${repository}. Nothing was pushed."
                       failures=$((failures + 1))
                       continue
@@ -262,7 +262,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -eu
-          updates=$(printf '%s' "$APP_VERSIONS" | python3 -I .github/scripts/app-dependencies.py apply "$GITHUB_REPOSITORY")
+          updates=$(printf '%s' "$APP_VERSIONS" | python3 -I .github/scripts/app-dependencies.py apply)
           [ -n "$updates" ] || exit 0
           git diff -- .github/workflows .github/actions/apple-signing/sparkle
           [ "$DRY_RUN" != true ] || exit 0

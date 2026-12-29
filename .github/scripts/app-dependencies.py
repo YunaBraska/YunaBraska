@@ -90,7 +90,7 @@ def resolve():
     }
 
 
-def apply(repo, catalog):
+def apply(catalog):
     files = {}
 
     def read(name):
@@ -123,12 +123,12 @@ def apply(repo, catalog):
                 data = re.sub(r"(?<!\d)" + re.escape(before) + r"(?!\d)", after, data)
             files[path] = data
 
-    if repo == "YunaBraska/YunaBraska" and "sparkle" in catalog:
-        setup = ".github/actions/apple-signing/sparkle/action.yml"
+    setup = ".github/actions/apple-signing/sparkle/action.yml"
+    if "sparkle" in catalog and Path(setup).is_file():
         (old, checksum), = re.findall(r"(?m)^ +version=([\d.]+)\n +sha256=([0-9a-f]+)$", read(setup))
         upgrade("sparkle", old, [setup], binary_sha256=checksum)
 
-    if repo == "YunaBraska/YunaBraska" and "xcode" in catalog:
+    if "xcode" in catalog:
         major = catalog["xcode"]["version"]
         if not re.fullmatch(r"[1-9][0-9]*", major):
             raise ValueError("Invalid Xcode runner major")
@@ -141,20 +141,35 @@ def apply(repo, catalog):
             labels = r"""(?m)^(    runs-on: xcode-|        default: '\["xcode-)([0-9]+)(?=$|",)"""
             files[name] = re.sub(labels, lambda m: m[1] + str(max(int(major), int(m[2]))), source)
 
-    if repo in ("YunaBraska/pearch_ha", "YunaBraska/Sentrio", "YunaBraska/issuelight"):
-        xcode = repo == "YunaBraska/issuelight"
-        project = "IssueLight/IssueLight.xcodeproj/"
-        lock = project + "project.xcworkspace/xcshareddata/swiftpm/Package.resolved" if xcode else "Package.resolved"
-        manifests = ["IssueLight/project.yml", project + "project.pbxproj", "docs/DEPENDENCIES.md"] if xcode else ["Package.swift"]
-        data = json.loads(read(lock))
-        state, = [pin["state"] for pin in data["pins"] if pin["identity"] == "sparkle"]
-        upgrade("sparkle", state["version"], [lock, *manifests], revision=state["revision"])
-        if not xcode and "originHash" in data and files[lock] != Path(lock).read_text():
-            origin = hashlib.sha256(files["Package.swift"].encode()).hexdigest()
-            files[lock] = files[lock].replace(data["originHash"], origin)
+    # Only update direct pins in supported manifest layouts. A dependency can
+    # appear transitively in a lock file without a version in the manifest.
+    if "sparkle" in catalog:
+        projects = {"Package.resolved": ["Package.swift"]}
+        for project in Path(".").glob("*/*.xcodeproj"):
+            if not re.fullmatch(r"[a-zA-Z0-9._ /-]+", str(project)):
+                continue
+            lock = project / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+            projects[str(lock)] = [str(project.parent / "project.yml"), str(project / "project.pbxproj")]
+        for lock, manifests in projects.items():
+            if not Path(lock).is_file() or not Path(manifests[0]).is_file():
+                continue
+            data = json.loads(read(lock))
+            pins = [pin["state"] for pin in data.get("pins", []) if pin.get("identity") == "sparkle"]
+            if not pins or "sparkle" not in read(manifests[0]).lower():
+                continue
+            state, = pins
+            docs = "docs/DEPENDENCIES.md"
+            if lock != "Package.resolved" and Path(docs).is_file() and "Sparkle " + state["version"] in read(docs):
+                manifests.append(docs)
+            if any(read(path).count(state["version"]) > 1 for path in [lock, *manifests]):
+                raise ValueError(f"Ambiguous Sparkle version in {lock} or its manifests")
+            upgrade("sparkle", state["version"], [lock, *manifests], revision=state["revision"])
+            if lock == "Package.resolved" and data.get("originHash") and files[lock] != Path(lock).read_text():
+                origin = hashlib.sha256(files["Package.swift"].encode()).hexdigest()
+                files[lock] = files[lock].replace(data["originHash"], origin)
 
-    if repo == "YunaBraska/SquadSpeak":
-        manifest = "cmake/source_archives.json"
+    manifest = "cmake/source_archives.json"
+    if Path(manifest).is_file():
         archives = json.loads(read(manifest))["archives"]
         native = [manifest, "cmake/build-mobile-dependencies.sh", "tests/macos-ci.sh",
                   "tests/windows-ci.ps1", "docs/third-party/README.txt"]
@@ -164,15 +179,18 @@ def apply(repo, catalog):
                                                   "docs/third-party/QT-FFMPEG-ATTRIBUTION.txt"]),
                 ("sparkle", "Sparkle-", "-source.tar.gz", [manifest, "cmake/Updates.cmake",
                                                           "docs/development.md", "docs/third-party/README.txt"])]:
-            entry, = [a for a in archives if a["name"].startswith(prefix)]
+            matches = [a for a in archives if a["name"].startswith(prefix) and a["name"].endswith(suffix)]
+            if name not in catalog or not matches:
+                continue
+            entry, = matches
             old = entry["name"].removeprefix(prefix).removesuffix(suffix)
             upgrade(name, old, targets, **{k: entry[k] for k in ("sha256", "binary_sha256") if k in entry})
 
-    if repo == "YunaBraska/podlord":
+    mac = "scripts/install-native-macos-toolchain.sh"
+    if {"openssl", "ffmpeg"} <= catalog.keys() and Path(mac).is_file() and Path("scripts/build-native-ios-toolchain.sh").is_file():
         shared = ["scripts/build-native-ios-toolchain.sh", "scripts/install-native-ios-privacy.cmake",
                   "scripts/test-native-ios-privacy.cjs", "scripts/test-native-ios-toolchain.cjs",
                   ".github/workflows/native-ios.yml"]
-        mac = "scripts/install-native-macos-toolchain.sh"
         ssl, checksum = re.findall(r"(?m)^SSL_VERSION=([\d.]+)\nSSL_SHA=([0-9a-f]+)$", read(mac))[0]
         upgrade("openssl", ssl, [*shared, mac, "scripts/build-native-android-openssl.sh",
                                  "scripts/test-native-macos-toolchain.cjs"], sha256=checksum)
@@ -180,7 +198,7 @@ def apply(repo, catalog):
         upgrade("ffmpeg", ff, [*shared, "scripts/build-native-linux-toolchain.sh",
                                 "native/tests/linux-package.Dockerfile"], xz=checksum)
 
-    if repo == "YunaBraska/Viamiora":
+    if "qt" in catalog and Path("tools/qt-version").is_file():
         upgrade("qt", read("tools/qt-version").strip(), ["tools/qt-version"])
 
     for path, data in files.items():
@@ -192,7 +210,7 @@ def apply(repo, catalog):
 if __name__ == "__main__":
     if sys.argv[1:] == ["resolve"]:
         print(json.dumps(resolve(), separators=(",", ":")))
-    elif len(sys.argv) == 3 and sys.argv[1] == "apply":
-        apply(sys.argv[2], json.load(sys.stdin))
+    elif sys.argv[1:] == ["apply"]:
+        apply(json.load(sys.stdin))
     else:
-        sys.exit("Expected resolve or apply OWNER/REPO")
+        sys.exit("Expected resolve or apply")

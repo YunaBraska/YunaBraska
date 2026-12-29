@@ -24,9 +24,9 @@ class MaintenanceTest(unittest.TestCase):
             {"identity": "sparkle", "state": {"version": "2.9.9", "revision": "2" * 40}}
         ]}))
 
-    def apply(self, version="2.10.0", repo="pearch_ha", tool="sparkle"):
+    def apply(self, version="2.10.0", tool="sparkle"):
         catalog = {tool: {"version": version, "revision": "3" * 40}}
-        return subprocess.run([sys.executable, "-I", SCRIPT, "apply", "YunaBraska/" + repo],
+        return subprocess.run([sys.executable, "-I", SCRIPT, "apply"],
                               input=json.dumps(catalog), cwd=self.root, text=True, capture_output=True)
 
     def test_swift_pin_revision_and_origin_move_together_once(self):
@@ -40,11 +40,45 @@ class MaintenanceTest(unittest.TestCase):
         self.assertEqual(0, repeat.returncode)
         self.assertEqual("", repeat.stdout)
 
-    def test_no_downgrades_or_unrelated_repositories(self):
-        for result in [self.apply("2.9.8"), self.apply(repo="another")]:
-            self.assertEqual(0, result.returncode, result.stderr)
-            self.assertEqual("", result.stdout)
+    def test_no_downgrades(self):
+        result = self.apply("2.9.8")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stdout)
         self.assertIn("2.9.9", self.manifest.read_text())
+
+    def test_unrelated_swift_project_stays_untouched(self):
+        self.lock.write_text('{"pins": []}')
+        result = self.apply()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stdout)
+
+    def test_xcode_project_is_discovered_by_its_lock_file(self):
+        project = self.root / "Game/Game.xcodeproj"
+        lock = project / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+        lock.parent.mkdir(parents=True)
+        self.lock.rename(lock)
+        for manifest in (project / "project.pbxproj", project.parent / "project.yml"):
+            manifest.write_text("Sparkle 2.9.9")
+        result = self.apply()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("2.10.0", lock.read_text())
+        self.assertIn("2.10.0", manifest.read_text())
+        self.assertIn("2.9.9", self.manifest.read_text())
+
+    def test_transitive_sparkle_pin_does_not_change_an_unrelated_package(self):
+        self.manifest.write_text('.package(url: "https://example.org/other", exact: "2.9.9")')
+        result = self.apply()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stdout)
+        self.assertIn("2.9.9", self.manifest.read_text())
+
+    def test_ambiguous_pin_does_not_change_another_dependency(self):
+        data = json.loads(self.lock.read_text())
+        data["pins"].append({"identity": "other", "state": {"version": "2.9.9"}})
+        self.lock.write_text(json.dumps(data))
+        self.assertNotEqual(0, self.apply().returncode)
+        self.assertIn("2.9.9", self.manifest.read_text())
+        self.assertNotIn("2.10.0", self.lock.read_text())
 
     def test_refuse_moved_tag_and_invalid_version(self):
         for version in ["2.9.9", "2.10.0-beta", "2.10.0\nbad"]:
@@ -52,7 +86,7 @@ class MaintenanceTest(unittest.TestCase):
         self.assertIn("2.9.9", self.manifest.read_text())
 
     def test_inconsistent_manifest_fails_before_writing_lock(self):
-        self.manifest.write_text('exact: "2.9.8"')
+        self.manifest.write_text('Sparkle exact: "2.9.8"')
         self.assertNotEqual(0, self.apply().returncode)
         self.assertIn("2.9.9", self.lock.read_text())
 
@@ -60,9 +94,10 @@ class MaintenanceTest(unittest.TestCase):
         setup = self.root / ".github/actions/apple-signing/sparkle/action.yml"
         setup.parent.mkdir(parents=True)
         setup.write_text("  version=2.10.0\n  sha256=" + "a" * 64 + "\n")
+        self.lock.unlink()
         for version, status in [("2.11.0", 0), ("2.11.0", 0), ("2.11.0", 1)]:
             digest = ("b" if status == 0 else "c") * 64
-            result = subprocess.run([sys.executable, "-I", SCRIPT, "apply", "YunaBraska/YunaBraska"],
+            result = subprocess.run([sys.executable, "-I", SCRIPT, "apply"],
                                     input=json.dumps({"sparkle": {"version": version, "binary_sha256": digest}}),
                                     cwd=self.root, text=True, capture_output=True)
             self.assertEqual(status, result.returncode, result.stderr)
@@ -72,7 +107,7 @@ class MaintenanceTest(unittest.TestCase):
         sdk = self.root / "tools/qt-version"
         sdk.parent.mkdir()
         sdk.write_text("6.12.1\n")
-        result = self.apply("6.12.2", "Viamiora", "qt")
+        result = self.apply("6.12.2", "qt")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("tools/qt-version\n", result.stdout)
         self.assertEqual("6.12.2\n", sdk.read_text())
@@ -109,4 +144,4 @@ class MaintenanceTest(unittest.TestCase):
             self.assertIn("Keeping existing labels", log.getvalue())
 
     def test_invalid_xcode_major_is_rejected_before_updating(self):
-        self.assertNotEqual(self.apply("28; invalid", "YunaBraska", "xcode").returncode, 0)
+        self.assertNotEqual(self.apply("28; invalid", "xcode").returncode, 0)
