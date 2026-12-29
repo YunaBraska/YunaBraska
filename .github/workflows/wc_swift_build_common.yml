@@ -53,6 +53,8 @@ jobs:
 
       - name: 🛠️ Select Xcode
         uses: $/.github/actions/apple-toolchain
+      - name: Check Rust toolchain
+        uses: $/.github/actions/app-rust
 
       - name: 🔍 Check update signing keys
         if: env.SIGNED == 'true'

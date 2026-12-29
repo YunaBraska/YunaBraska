@@ -1,0 +1,19 @@
+name: App Rust toolchain
+description: Use the latest stable Rust for this job when the checkout contains Rust sources.
+outputs:
+  version:
+    description: Installed stable compiler version for nested builds.
+    value: ${{ steps.rust.outputs.version }}
+  cache-key:
+    description: Compiler version suffix, empty for projects without Rust.
+    value: ${{ steps.rust.outputs.cache-key }}
+runs:
+  using: composite
+  steps:
+    - name: Install stable Rust
+      id: rust
+      if: hashFiles('**/Cargo.toml', '**/rust-toolchain.toml', '**/rust-toolchain') != ''
+      shell: ${{ runner.os == 'Windows' && 'python -I {0}' || 'python3 -I {0}' }}
+      run: |
+        import os, runpy
+        runpy.run_path(os.path.join(os.environ["GITHUB_ACTION_PATH"], "install.py"))

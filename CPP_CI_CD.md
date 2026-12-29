@@ -30,6 +30,14 @@ The ARM check stays named `🍎 macos-latest` for branch protection when the
 managed `xcode-N` runner advances. The job still runs the native build, tests
 and packaging on the selected Xcode image. Intel retains its own check.
 
+## Rust in app builds
+
+The C++, Swift and Apple Store build jobs run [app-rust](.github/actions/app-rust/action.yml) after checkout. A `Cargo.toml`, `rust-toolchain.toml` or `rust-toolchain` anywhere in the checkout enables Rust. Other projects skip the install.
+
+CI sets `RUSTUP_TOOLCHAIN=stable` for the job. For example, a project can pin 1.96.0 locally while CI builds with the latest stable compiler. The pin stays in Git. Native build caches include the compiler version. The runner needs Python 3 and access to `static.rust-lang.org` for a fresh toolchain.
+
+Use plain `cargo build` and `rustup target add <target>`. An explicit `cargo +version` selects that version. The Linux workflow passes the resolved version as a Docker build argument. Declare `ARG RUST_VERSION=stable` and use it to install the compiler in your build stage. Standalone jobs can call the same action after checkout.
+
 ## Signing and publication
 
 Only the separate Store jobs sign and upload internal Apple builds after a snapshot. A stable macOS release may import the existing Developer ID certificate, notarize its final archive and sign its direct-update feed. The product release coordinator verifies its exact assets and creates the Homebrew cask input before publication. This prevents a generic workflow from guessing product names, archive contents, update paths or package commands.

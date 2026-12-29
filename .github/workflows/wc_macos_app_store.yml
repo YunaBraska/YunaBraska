@@ -72,6 +72,8 @@ jobs:
           path: ${{ runner.temp }}/store-inputs
       - name: 🛠️ Select Xcode
         uses: $/.github/actions/apple-toolchain
+      - name: Check Rust toolchain
+        uses: $/.github/actions/app-rust
 
       - name: 📅 Check version
         id: version

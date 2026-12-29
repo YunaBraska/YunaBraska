@@ -87,6 +87,9 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Check Rust toolchain
+        id: rust
+        uses: $/.github/actions/app-rust
       - name: "🧾 Read Dependency Inputs"
         id: files
         uses: $/.github/actions/cache-inputs
@@ -127,15 +130,15 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ inputs.cache_paths }}
-          key: native-macos-${{ runner.arch }}-${{ steps.toolchain.outputs.identity }}-${{ steps.files.outputs.digest }}
+          key: native-macos-${{ runner.arch }}${{ steps.rust.outputs.cache-key }}-${{ steps.toolchain.outputs.identity }}-${{ steps.files.outputs.digest }}
       - name: "📥 Restore Compiler Cache"
         if: env.CMAKE_CXX_COMPILER_LAUNCHER == 'ccache'
         id: compiler-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: build/compiler-cache
-          key: compiler-macos-${{ runner.arch }}-${{ steps.toolchain.outputs.identity }}-${{ github.sha }}
-          restore-keys: compiler-macos-${{ runner.arch }}-${{ steps.toolchain.outputs.identity }}-
+          key: compiler-macos-${{ runner.arch }}${{ steps.rust.outputs.cache-key }}-${{ steps.toolchain.outputs.identity }}-${{ github.sha }}
+          restore-keys: compiler-macos-${{ runner.arch }}${{ steps.rust.outputs.cache-key }}-${{ steps.toolchain.outputs.identity }}-
       - name: "🛠️ Prepare Toolchain"
         shell: bash
         run: ${{ inputs.prepare_command }}
