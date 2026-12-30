@@ -1,19 +1,30 @@
 name: App Rust toolchain
-description: Use the latest stable Rust for this job when the checkout contains Rust sources.
+description: Use stable Rust in this job only when the checkout needs it.
 outputs:
   version:
-    description: Installed stable compiler version for nested builds.
-    value: ${{ steps.rust.outputs.version }}
+    description: Compiler release for container builds.
+    value: ${{ steps.version.outputs.version }}
   cache-key:
-    description: Compiler version suffix, empty for projects without Rust.
-    value: ${{ steps.rust.outputs.cache-key }}
+    description: Compiler cache suffix, empty without Rust.
+    value: ${{ steps.version.outputs.version && format('-rust-{0}', steps.version.outputs.version) || '' }}
 runs:
   using: composite
   steps:
-    - name: Install stable Rust
+    - name: 🦀 Install stable Rust
       id: rust
       if: hashFiles('**/Cargo.toml', '**/rust-toolchain.toml', '**/rust-toolchain') != ''
-      shell: ${{ runner.os == 'Windows' && 'python -I {0}' || 'python3 -I {0}' }}
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+      with:
+        toolchain: stable
+      env:
+        RUSTUP_TOOLCHAIN: stable
+        RUSTUP_HOME: ${{ runner.temp }}/app-rust
+    - name: 🔎 Select the installed compiler
+      id: version
+      if: steps.rust.outcome == 'success'
+      shell: bash
       run: |
-        import os, runpy
-        runpy.run_path(os.path.join(os.environ["GITHUB_ACTION_PATH"], "install.py"))
+        set -eo pipefail
+        export RUSTUP_HOME="$RUNNER_TEMP/app-rust" RUSTUP_TOOLCHAIN=stable
+        printf 'RUSTUP_HOME=%s\nRUSTUP_TOOLCHAIN=stable\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
+        rustup run stable rustc --version | awk '{print "version=" $2}' >> "$GITHUB_OUTPUT"

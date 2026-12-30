@@ -72,7 +72,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - name: Check Rust toolchain
+      - name: 🦀 Set up Rust if needed
         id: rust
         uses: $/.github/actions/app-rust
       - name: "🧾 Read Dependency Inputs"

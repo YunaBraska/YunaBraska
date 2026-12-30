@@ -32,11 +32,9 @@ and packaging on the selected Xcode image. Intel retains its own check.
 
 ## Rust in app builds
 
-The C++, Swift and Apple Store build jobs run [app-rust](.github/actions/app-rust/action.yml) after checkout. A `Cargo.toml`, `rust-toolchain.toml` or `rust-toolchain` anywhere in the checkout enables Rust. Other projects skip the install.
+[App Rust](.github/actions/app-rust/action.yml) selects stable Rust when it finds a Cargo manifest or Rust toolchain file. It leaves local settings alone. The resolved compiler version separates caches and reaches Docker builds as `RUST_VERSION`. Use `rustup target add` for additional targets.
 
-CI sets `RUSTUP_TOOLCHAIN=stable` for the job. For example, a project can pin 1.96.0 locally while CI builds with the latest stable compiler. The pin stays in Git. Native build caches include the compiler version. The runner needs Python 3 and access to `static.rust-lang.org` for a fresh toolchain.
-
-Use plain `cargo build` and `rustup target add <target>`. An explicit `cargo +version` selects that version. The Linux workflow passes the resolved version as a Docker build argument. Declare `ARG RUST_VERSION=stable` and use it to install the compiler in your build stage. Standalone jobs can call the same action after checkout.
+Weekly maintenance updates direct Sparkle declarations and their SwiftPM locks together. For native dependencies, `.github/app-dependencies.json` maps dependency names to files and literal prefixes before each version or digest. An empty prefix selects a version-only file. Use `{version}` after declaring the version to scope a checksum. The updater checks all inputs before writing and never runs project code.
 
 ## Signing and publication
 

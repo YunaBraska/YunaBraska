@@ -57,28 +57,53 @@ class MaintenanceTest(unittest.TestCase):
         lock = project / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
         lock.parent.mkdir(parents=True)
         self.lock.rename(lock)
-        for manifest in (project / "project.pbxproj", project.parent / "project.yml"):
-            manifest.write_text("Sparkle 2.9.9")
+        url = "https://github.com/sparkle-project/Sparkle"
+        manifest = project.parent / "project.yml"
+        manifest.write_text(f"url: {url}\n    exactVersion: 2.9.9\n")
+        pbx = project / "project.pbxproj"
+        pbx.write_text(f'repositoryURL = "{url}";\n\t\t\trequirement = {{\n\t\t\t\tkind = exactVersion;\n\t\t\t\tversion = 2.9.9;')
         result = self.apply()
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("2.10.0", lock.read_text())
+        self.assertIn("2.10.0", pbx.read_text())
         self.assertIn("2.10.0", manifest.read_text())
         self.assertIn("2.9.9", self.manifest.read_text())
 
     def test_transitive_sparkle_pin_does_not_change_an_unrelated_package(self):
-        self.manifest.write_text('.package(url: "https://example.org/other", exact: "2.9.9")')
+        self.manifest.write_text('// Sparkle is provided by the wrapper\n.package(url: "https://example.org/other", from: "2.9.9")')
         result = self.apply()
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("", result.stdout)
         self.assertIn("2.9.9", self.manifest.read_text())
 
-    def test_ambiguous_pin_does_not_change_another_dependency(self):
+    def test_equal_versions_change_only_the_declared_dependency(self):
+        other = '.package(url: "https://example.org/other", exact: "2.9.9")'
+        self.manifest.write_text(self.manifest.read_text() + other)
         data = json.loads(self.lock.read_text())
         data["pins"].append({"identity": "other", "state": {"version": "2.9.9"}})
         self.lock.write_text(json.dumps(data))
-        self.assertNotEqual(0, self.apply().returncode)
-        self.assertIn("2.9.9", self.manifest.read_text())
-        self.assertNotIn("2.10.0", self.lock.read_text())
+        self.assertEqual(0, self.apply().returncode)
+        self.assertIn(other, self.manifest.read_text())
+        self.assertEqual(["2.10.0", "2.9.9"], [p["state"]["version"] for p in json.loads(self.lock.read_text())["pins"]])
+
+    def test_unmanaged_native_archives_are_not_an_opt_in(self):
+        (self.root / "cmake").mkdir()
+        (self.root / "cmake/source_archives.json").write_text('{"archives":[{"name":"openssl-3.5.0.tar.gz"}]}')
+        result = self.apply("3.5.1", "openssl")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stdout)
+
+    def test_native_digest_follows_only_its_archive_and_rejects_drift(self):
+        (self.root / ".github").mkdir()
+        (self.root / ".github/app-dependencies.json").write_text(json.dumps({"openssl": {"sources": {
+            "sha256": ["openssl-{version}.tar.gz "], "version": ["openssl-"]}}}))
+        archive = self.root / "sources"
+        archive.write_text("openssl-3.5.0.tar.gz " + "a" * 64 + "\nother-3.5.0.tar.gz " + "a" * 64)
+        for digest, expected in [("b", 0), ("b", 0), ("c", 1)]:
+            result = subprocess.run([sys.executable, "-I", SCRIPT, "apply"], cwd=self.root, capture_output=True,
+                                    input=json.dumps({"openssl": {"version": "3.5.1", "sha256": digest * 64}}), text=True)
+            self.assertEqual(expected, result.returncode, result.stderr)
+            self.assertEqual("openssl-3.5.1.tar.gz " + "b" * 64 + "\nother-3.5.0.tar.gz " + "a" * 64, archive.read_text())
 
     def test_refuse_moved_tag_and_invalid_version(self):
         for version in ["2.9.9", "2.10.0-beta", "2.10.0\nbad"]:
@@ -86,7 +111,7 @@ class MaintenanceTest(unittest.TestCase):
         self.assertIn("2.9.9", self.manifest.read_text())
 
     def test_inconsistent_manifest_fails_before_writing_lock(self):
-        self.manifest.write_text('Sparkle exact: "2.9.8"')
+        self.manifest.write_text(self.manifest.read_text().replace("2.9.9", "2.9.8"))
         self.assertNotEqual(0, self.apply().returncode)
         self.assertIn("2.9.9", self.lock.read_text())
 
@@ -104,6 +129,8 @@ class MaintenanceTest(unittest.TestCase):
             self.assertEqual("  version=2.11.0\n  sha256=" + "b" * 64 + "\n", setup.read_text())
 
     def test_qt_patch_changes_only_the_sdk_selection(self):
+        (self.root / ".github").mkdir()
+        (self.root / ".github/app-dependencies.json").write_text('{"qt":{"tools/qt-version":{"version":[""]}}}')
         sdk = self.root / "tools/qt-version"
         sdk.parent.mkdir()
         sdk.write_text("6.12.1\n")
