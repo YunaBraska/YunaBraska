@@ -72,6 +72,9 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: 🦀 Set up Rust if needed
+        id: rust
+        uses: $/.github/actions/app-rust
       - name: "🧾 Read Dependency Inputs"
         id: files
         uses: $/.github/actions/cache-inputs
@@ -86,6 +89,7 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
           target: build
+          build-args: ${{ steps.rust.outputs.version && format('RUST_VERSION={0}', steps.rust.outputs.version) || '' }}
           tags: ${{ inputs.image }}
           load: true
           cache-from: type=gha,scope=linux-${{ runner.arch }}
@@ -95,14 +99,14 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ inputs.dependency_cache_paths }}
-          key: dependencies-linux-${{ runner.arch }}-${{ inputs.mode }}-${{ steps.container.outputs.imageid }}-${{ steps.files.outputs.digest }}
+          key: dependencies-linux-${{ runner.arch }}${{ steps.rust.outputs.cache-key }}-${{ inputs.mode }}-${{ steps.container.outputs.imageid }}-${{ steps.files.outputs.digest }}
       - name: "📥 Restore Compiler Cache"
         id: compiler-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: build/compiler-cache
-          key: compiler-linux-${{ runner.arch }}-${{ inputs.mode }}-${{ hashFiles(inputs.dockerfile) }}-${{ github.sha }}
-          restore-keys: compiler-linux-${{ runner.arch }}-${{ inputs.mode }}-${{ hashFiles(inputs.dockerfile) }}-
+          key: compiler-linux-${{ runner.arch }}${{ steps.rust.outputs.cache-key }}-${{ inputs.mode }}-${{ hashFiles(inputs.dockerfile) }}-${{ github.sha }}
+          restore-keys: compiler-linux-${{ runner.arch }}${{ steps.rust.outputs.cache-key }}-${{ inputs.mode }}-${{ hashFiles(inputs.dockerfile) }}-
       - name: "🔨 Build and Test"
         run: ${{ inputs.build_command }}
       - name: "📦 Cache Compiled Dependencies"

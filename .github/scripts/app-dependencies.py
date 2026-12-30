@@ -83,52 +83,69 @@ def resolve():
                     "binary_sha256": asset(sparkle, f"Sparkle-{sp}.tar.xz"),
                     "sha256": digest(f"https://codeload.github.com/sparkle-project/Sparkle/tar.gz/refs/tags/{sp}")},
         "openssl": {"version": ssl, "sha256": asset(releases["openssl-" + ssl], f"openssl-{ssl}.tar.gz")},
-        "ffmpeg": {"version": ff, "sha256": digest(f"https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n{ff}.tar.gz"),
-                   "xz": digest(f"https://ffmpeg.org/releases/ffmpeg-{ff}.tar.xz")},
+        "ffmpeg": {"version": ff, "xz": digest(f"https://ffmpeg.org/releases/ffmpeg-{ff}.tar.xz")},
         "qt": {"version": qt},
         **resolve_xcode(),
     }
 
 
-def apply(repo, catalog):
+def apply(catalog):
     files = {}
 
     def read(name):
         path = Path(name)
-        if path.resolve() != Path.cwd() / path or not path.is_file():
+        if (not re.fullmatch(r"[a-zA-Z0-9._ /-]+", name) or path.is_absolute() or ".." in path.parts
+                or not path.parts or path.parts[0] == ".git" or name.startswith("-") or path.resolve() != Path.cwd() / path or not path.is_file()):
             raise ValueError("Missing or linked dependency input: " + name)
         if name not in files:
             files[name] = path.read_text()
         return files[name]
 
-    def upgrade(name, old, targets, **hashes):
+    # A binding is literal text followed by a version or checksum. Never execute
+    # consumer code or accept consumer regular expressions in the publisher job.
+    def update(name, bindings, state=None):
         candidate = catalog[name]
-        new = candidate["version"]
-        if version(new) < version(old):
+        old = dict(state or {})
+        edits = {}
+        for path, fields in bindings.items():
+            for field in sorted(fields, key=lambda key: key != "version"):
+                value = r"\d+\.\d+\.\d+" if field == "version" else r"[0-9a-f]{64}"
+                for prefix in fields[field]:
+                    if "{version}" in prefix:
+                        prefix = prefix.replace("{version}", old["version"])
+                    pattern = re.escape(prefix) + f"({value})" + r"(?!\w|\.\d)" if prefix else f"^({value})$"
+                    hits = list(re.finditer(pattern, read(path)))
+                    if not hits or any(old.setdefault(field, m[1]) != m[1] for m in hits):
+                        raise ValueError(f"Inconsistent {name} {field} in {path}")
+                    edits.setdefault(path, []).extend((*m.span(1), candidate[field]) for m in hits)
+        if version(candidate["version"]) < version(old["version"]):
             return
-        changes = {old: new}
-        for key, previous in hashes.items():
-            current = candidate[key]
+        for key in old.keys() - {"version"}:
             size = 40 if key == "revision" else 64
-            if not all(re.fullmatch(f"[0-9a-f]{{{size}}}", h) for h in (previous, current)):
+            if not all(re.fullmatch(f"[0-9a-f]{{{size}}}", item[key]) for item in (old, candidate)):
                 raise ValueError("Invalid digest for " + name)
-            if new == old and previous != current:
+            if candidate["version"] == old["version"] and candidate[key] != old[key]:
                 raise ValueError("Source changed without a new version: " + name)
-            changes[previous] = current
-        for path in targets:
-            data = read(path)
-            if old not in data:
-                raise ValueError(f"{path} does not match the {name} pin {old}")
-            for before, after in changes.items():
-                data = re.sub(r"(?<!\d)" + re.escape(before) + r"(?!\d)", after, data)
-            files[path] = data
+        for path, spans in edits.items():
+            previous = len(files[path])
+            for start, end, value in sorted(spans, reverse=True):
+                if end > previous:
+                    raise ValueError(f"Overlapping declarations in {path}")
+                files[path] = files[path][:start] + value + files[path][end:]
+                previous = start
+        if state is not None:
+            state.update({key: candidate[key] for key in ("version", "revision")})
 
-    if repo == "YunaBraska/YunaBraska" and "sparkle" in catalog:
-        setup = ".github/actions/apple-signing/sparkle/action.yml"
-        (old, checksum), = re.findall(r"(?m)^ +version=([\d.]+)\n +sha256=([0-9a-f]+)$", read(setup))
-        upgrade("sparkle", old, [setup], binary_sha256=checksum)
+    config = ".github/app-dependencies.json"
+    if Path(config).is_file():
+        for name, bindings in json.loads(read(config)).items():
+            update(name, bindings)
 
-    if repo == "YunaBraska/YunaBraska" and "xcode" in catalog:
+    setup = ".github/actions/apple-signing/sparkle/action.yml"
+    if "sparkle" in catalog and Path(setup).is_file():
+        update("sparkle", {setup: {"version": ["  version="], "binary_sha256": ["  sha256="]}})
+
+    if "xcode" in catalog:
         major = catalog["xcode"]["version"]
         if not re.fullmatch(r"[1-9][0-9]*", major):
             raise ValueError("Invalid Xcode runner major")
@@ -141,47 +158,32 @@ def apply(repo, catalog):
             labels = r"""(?m)^(    runs-on: xcode-|        default: '\["xcode-)([0-9]+)(?=$|",)"""
             files[name] = re.sub(labels, lambda m: m[1] + str(max(int(major), int(m[2]))), source)
 
-    if repo in ("YunaBraska/pearch_ha", "YunaBraska/Sentrio", "YunaBraska/issuelight"):
-        xcode = repo == "YunaBraska/issuelight"
-        project = "IssueLight/IssueLight.xcodeproj/"
-        lock = project + "project.xcworkspace/xcshareddata/swiftpm/Package.resolved" if xcode else "Package.resolved"
-        manifests = ["IssueLight/project.yml", project + "project.pbxproj", "docs/DEPENDENCIES.md"] if xcode else ["Package.swift"]
-        data = json.loads(read(lock))
-        state, = [pin["state"] for pin in data["pins"] if pin["identity"] == "sparkle"]
-        upgrade("sparkle", state["version"], [lock, *manifests], revision=state["revision"])
-        if not xcode and "originHash" in data and files[lock] != Path(lock).read_text():
-            origin = hashlib.sha256(files["Package.swift"].encode()).hexdigest()
-            files[lock] = files[lock].replace(data["originHash"], origin)
-
-    if repo == "YunaBraska/SquadSpeak":
-        manifest = "cmake/source_archives.json"
-        archives = json.loads(read(manifest))["archives"]
-        native = [manifest, "cmake/build-mobile-dependencies.sh", "tests/macos-ci.sh",
-                  "tests/windows-ci.ps1", "docs/third-party/README.txt"]
-        for name, prefix, suffix, targets in [
-                ("openssl", "openssl-", ".tar.gz", native),
-                ("ffmpeg", "FFmpeg-n", ".tar.gz", [*native, "cmake/Dependencies.cmake", "docs/development.md",
-                                                  "docs/third-party/QT-FFMPEG-ATTRIBUTION.txt"]),
-                ("sparkle", "Sparkle-", "-source.tar.gz", [manifest, "cmake/Updates.cmake",
-                                                          "docs/development.md", "docs/third-party/README.txt"])]:
-            entry, = [a for a in archives if a["name"].startswith(prefix)]
-            old = entry["name"].removeprefix(prefix).removesuffix(suffix)
-            upgrade(name, old, targets, **{k: entry[k] for k in ("sha256", "binary_sha256") if k in entry})
-
-    if repo == "YunaBraska/podlord":
-        shared = ["scripts/build-native-ios-toolchain.sh", "scripts/install-native-ios-privacy.cmake",
-                  "scripts/test-native-ios-privacy.cjs", "scripts/test-native-ios-toolchain.cjs",
-                  ".github/workflows/native-ios.yml"]
-        mac = "scripts/install-native-macos-toolchain.sh"
-        ssl, checksum = re.findall(r"(?m)^SSL_VERSION=([\d.]+)\nSSL_SHA=([0-9a-f]+)$", read(mac))[0]
-        upgrade("openssl", ssl, [*shared, mac, "scripts/build-native-android-openssl.sh",
-                                 "scripts/test-native-macos-toolchain.cjs"], sha256=checksum)
-        checksum, ff = re.findall(r"fetch ffmpeg ([0-9a-f]+) \\\n +https://ffmpeg.org/releases/ffmpeg-([\d.]+)\.tar\.xz", read(shared[0]))[0]
-        upgrade("ffmpeg", ff, [*shared, "scripts/build-native-linux-toolchain.sh",
-                                "native/tests/linux-package.Dockerfile"], xz=checksum)
-
-    if repo == "YunaBraska/Viamiora":
-        upgrade("qt", read("tools/qt-version").strip(), ["tools/qt-version"])
+    if "sparkle" in catalog:
+        url = "https://github.com/sparkle-project/Sparkle"
+        projects = {"Package.resolved": {"Package.swift": {"version": [f'.package(url: "{url}", exact: "']}}}
+        for project in Path(".").glob("*/*.xcodeproj"):
+            lock = project / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+            projects[str(lock)] = {
+                str(project.parent / "project.yml"): {"version": [f"url: {url}\n    exactVersion: "]},
+                str(project / "project.pbxproj"): {"version": [
+                    f'repositoryURL = "{url}";\n\t\t\trequirement = {{\n\t\t\t\tkind = exactVersion;\n\t\t\t\tversion = ']}}
+        for lock, targets in projects.items():
+            manifest = next(iter(targets))
+            if not Path(lock).is_file() or not Path(manifest).is_file():
+                continue
+            if targets[manifest]["version"][0] not in read(manifest):
+                continue
+            data = json.loads(read(lock))
+            pins = [pin["state"] for pin in data["pins"] if pin["identity"] == "sparkle" and pin.get("location", url) == url]
+            if not pins:
+                continue
+            state, = pins
+            before = state.copy()
+            update("sparkle", targets, state)
+            if before != state:
+                if manifest == "Package.swift" and data.get("originHash"):
+                    data["originHash"] = hashlib.sha256(files[manifest].encode()).hexdigest()
+                files[lock] = json.dumps(data, indent=2, separators=(",", " : "), ensure_ascii=False) + "\n"
 
     for path, data in files.items():
         if Path(path).read_text() != data:
@@ -192,7 +194,7 @@ def apply(repo, catalog):
 if __name__ == "__main__":
     if sys.argv[1:] == ["resolve"]:
         print(json.dumps(resolve(), separators=(",", ":")))
-    elif len(sys.argv) == 3 and sys.argv[1] == "apply":
-        apply(sys.argv[2], json.load(sys.stdin))
+    elif sys.argv[1:] == ["apply"]:
+        apply(json.load(sys.stdin))
     else:
-        sys.exit("Expected resolve or apply OWNER/REPO")
+        sys.exit("Expected resolve or apply")

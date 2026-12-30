@@ -70,6 +70,8 @@ jobs:
           path: ${{ runner.temp }}/store-inputs/native-package-store-ios-arm64-${{ inputs.ref || github.sha }}
       - name: 🛠️ Select Xcode
         uses: $/.github/actions/apple-toolchain
+      - name: 🦀 Set up Rust if needed
+        uses: $/.github/actions/app-rust
 
       - name: 🔍 Require iOS device SDK 27 or later
         shell: sh

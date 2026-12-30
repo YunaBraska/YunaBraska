@@ -1,0 +1,30 @@
+name: App Rust toolchain
+description: Use stable Rust in this job only when the checkout needs it.
+outputs:
+  version:
+    description: Compiler release for container builds.
+    value: ${{ steps.version.outputs.version }}
+  cache-key:
+    description: Compiler cache suffix, empty without Rust.
+    value: ${{ steps.version.outputs.version && format('-rust-{0}', steps.version.outputs.version) || '' }}
+runs:
+  using: composite
+  steps:
+    - name: 🦀 Install stable Rust
+      id: rust
+      if: hashFiles('**/Cargo.toml', '**/rust-toolchain.toml', '**/rust-toolchain') != ''
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+      with:
+        toolchain: stable
+      env:
+        RUSTUP_TOOLCHAIN: stable
+        RUSTUP_HOME: ${{ runner.temp }}/app-rust
+    - name: 🔎 Select the installed compiler
+      id: version
+      if: steps.rust.outcome == 'success'
+      shell: bash
+      run: |
+        set -eo pipefail
+        export RUSTUP_HOME="$RUNNER_TEMP/app-rust" RUSTUP_TOOLCHAIN=stable
+        printf 'RUSTUP_HOME=%s\nRUSTUP_TOOLCHAIN=stable\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
+        rustup run stable rustc --version | awk '{print "version=" $2}' >> "$GITHUB_OUTPUT"

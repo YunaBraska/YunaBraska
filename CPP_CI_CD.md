@@ -30,6 +30,12 @@ The ARM check stays named `🍎 macos-latest` for branch protection when the
 managed `xcode-N` runner advances. The job still runs the native build, tests
 and packaging on the selected Xcode image. Intel retains its own check.
 
+## Rust in app builds
+
+[App Rust](.github/actions/app-rust/action.yml) selects stable Rust when it finds a Cargo manifest or Rust toolchain file. It leaves local settings alone. The resolved compiler version separates caches and reaches Docker builds as `RUST_VERSION`. Use `rustup target add` for additional targets.
+
+Weekly maintenance updates direct Sparkle declarations and their SwiftPM locks together. For native dependencies, `.github/app-dependencies.json` maps dependency names to files and literal prefixes before each version or digest. An empty prefix selects a version-only file. Use `{version}` after declaring the version to scope a checksum. The updater checks all inputs before writing and never runs project code.
+
 ## Signing and publication
 
 Only the separate Store jobs sign and upload internal Apple builds after a snapshot. A stable macOS release may import the existing Developer ID certificate, notarize its final archive and sign its direct-update feed. The product release coordinator verifies its exact assets and creates the Homebrew cask input before publication. This prevents a generic workflow from guessing product names, archive contents, update paths or package commands.
