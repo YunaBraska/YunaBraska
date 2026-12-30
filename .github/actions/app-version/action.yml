@@ -7,7 +7,13 @@ inputs:
   release:
     description: 'Check a full checkout for publication: auto or force. Omit for ordinary builds.'
     required: false
+  snapshot_workflow:
+    description: Shared workflow revision to match when planning a push snapshot.
+    required: false
 outputs:
+  verified_run:
+    description: Run containing verified previews, otherwise empty.
+    value: ${{ steps.date.outputs.verified_run }}
   release:
     description: True only for an available date on the default branch.
     value: ${{ steps.date.outputs.release }}
@@ -25,6 +31,9 @@ runs:
       env:
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         RELEASE_REQUEST: ${{ inputs.release }}
-        GH_TOKEN: ${{ inputs.release && github.token || '' }}
+        SNAPSHOT_WORKFLOW: ${{ inputs.snapshot_workflow }}
+        SNAPSHOT_TREE: ${{ github.event.head_commit.tree_id }}
+        PARENT_SHA: ${{ github.event.before }}
+        GH_TOKEN: ${{ (inputs.release || inputs.snapshot_workflow) && github.token || '' }}
         VERSION: ${{ inputs.version }}
       run: python3 "$GITHUB_ACTION_PATH/version.py" ${VERSION:+"$VERSION"} >> "$GITHUB_OUTPUT"

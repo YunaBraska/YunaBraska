@@ -28,7 +28,7 @@ jobs:
   build:
     name: 🧪 Build and test
     needs: plan
-    if: needs.plan.outputs.mode != ''
+    if: needs.plan.outputs.mode != '' && !needs.plan.outputs.verified_run
     uses: ./.github/workflows/wc_swift_build_common.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -110,7 +110,9 @@ jobs:
     name: 📦 Deliver
     needs: [plan, build, macos-upgrade]
     if: >-
-      !cancelled() && needs.build.result == 'success' &&
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.build.result == 'success' ||
+       (needs.build.result == 'skipped' && inputs.mode == 'snapshot' && needs.plan.outputs.verified_run)) &&
       (needs.macos-upgrade.result == 'success' || inputs.mode == 'snapshot' ||
        (inputs.mode == 'release' && !vars.MACOS_UPDATE_NEXT_PUBLIC_KEY))
     uses: ./.github/workflows/wc_app_delivery.yml

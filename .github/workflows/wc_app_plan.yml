@@ -15,8 +15,12 @@ on:
       version:
         description: One UTC date for all platforms.
         value: ${{ jobs.plan.outputs.version }}
+      verified_run:
+        description: Matching PR checks and unsigned previews for this snapshot only.
+        value: ${{ jobs.plan.outputs.verified_run }}
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -27,6 +31,7 @@ jobs:
     outputs:
       mode: ${{ steps.check.outputs.mode }}
       version: ${{ steps.date.outputs.version }}
+      verified_run: ${{ steps.date.outputs.verified_run }}
     steps:
       - name: 🧑‍💻 Checkout
         if: inputs.mode == 'release'
@@ -42,6 +47,7 @@ jobs:
         uses: $/.github/actions/app-version
         with:
           release: ${{ inputs.mode == 'release' && (inputs.force && 'force' || 'auto') || '' }}
+          snapshot_workflow: ${{ inputs.mode == 'snapshot' && github.event_name == 'push' && job.workflow_sha || '' }}
       - name: 🛡️ Validate ${{ inputs.mode }} · ${{ inputs.mode == 'release' && steps.date.outputs.release != 'true' && 'nothing due' || steps.date.outputs.version }}
         id: check
         shell: sh
