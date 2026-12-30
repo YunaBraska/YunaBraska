@@ -57,7 +57,7 @@ jobs:
             extension: .exe
     steps:
       - name: "🧑‍💻 Checkout [${{ inputs.ref }}]"
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 1
           ref: ${{ inputs.ref }}
@@ -65,10 +65,10 @@ jobs:
 
       - name: "🔍 Read Java Info"
         id: java_info
-        uses: YunaBraska/java-info-action@11a434ffbf6bb3357363d1933be71a4076a90a6b # v3
+        uses: YunaBraska/java-info-action@edd468c7de6a4899aba16783c6dea2c9ebf7d194 # v3.0.15
 
       - name: "☕ Setup Java [${{ matrix.kind == 'host' && '25' || steps.java_info.outputs.java_version }}]"
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: ${{ matrix.distribution }}
           java-version: ${{ matrix.kind == 'host' && '25' || steps.java_info.outputs.java_version }}
@@ -87,11 +87,11 @@ jobs:
 
       - name: "🐳 Setup Buildx"
         if: matrix.kind == 'linux'
-        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: "🧩 Build Native [${{ matrix.name }}]"
         if: matrix.kind == 'linux'
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile_Native
@@ -145,7 +145,7 @@ jobs:
           printf 'source=%s\n' "${source}"
 
       - name: "📤 Upload Release Asset [${{ matrix.name }}]"
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-assets-${{ matrix.name }}
           path: release-assets/*

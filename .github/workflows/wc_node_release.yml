@@ -41,7 +41,7 @@ jobs:
       version: ${{ steps.version_info.outputs.version }}
     steps:
       - name: "🧑‍💻 Checkout"
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -55,7 +55,7 @@ jobs:
       - name: "🔢 Resolve Semver"
         id: semver_info
         if: steps.impact.outputs.latest_tag != ''
-        uses: YunaBraska/semver-info-action@180ebf79b3c81785c50cf1f198ee236fc5591504 # v3.0.4
+        uses: YunaBraska/semver-info-action@ca05a57945d954930edd0f9ce87d326ca9c1068b # v3.0.20
         with:
           semver-a: ${{ steps.impact.outputs.latest_tag }}
           semver-b: ${{ steps.impact.outputs.latest_tag }}
