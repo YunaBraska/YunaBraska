@@ -288,6 +288,17 @@ class CanonicalReleaseTest(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/wc_app_delivery.yml", workflow)
         self.assertIn("artifact_name: build-workspace", workflow)
 
+    def test_preview_can_replace_only_the_unsigned_push_build(self):
+        workflows = ROOT / ".github/workflows"
+        plan = (workflows / "wc_app_plan.yml").read_text()
+        swift = (workflows / "wc_swift_release.yml").read_text()
+        common = (workflows / "wc_swift_build_common.yml").read_text()
+        self.assertIn("inputs.mode == 'snapshot' && github.event_name == 'push' && job.workflow_sha", plan)
+        self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", common)
+        self.assertIn("needs.plan.outputs.mode != '' && !needs.plan.outputs.verified_run", swift)
+        self.assertIn("needs.build.result == 'skipped' && inputs.mode == 'snapshot' && needs.plan.outputs.verified_run", swift)
+        self.assertNotIn("verified_run", swift.split("uses: ./.github/workflows/wc_app_delivery.yml")[1])
+
     def test_only_the_release_job_can_request_a_single_repository_token(self):
         workflow = (ROOT / ".github/workflows/wc_app_delivery.yml").read_text()
         other, release = workflow.split("\n  release:\n")

@@ -1,5 +1,6 @@
 """Exercise the same date and publication entry point used by app workflows."""
 import json
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
@@ -97,6 +98,10 @@ case "$2" in
   list) printf '%s\\n' "$BASE" ;;
   repos/owner/app/releases*) printf '%s\\n' "$RELEASE" ;;
   repos/owner/app/git/matching-refs/tags/*) printf '%s\\n' "$TAG" ;;
+  repos/owner/app/actions/workflows/build-pr.yml/runs[?]*) printf '%s\\n' "$RUNS" ;;
+  repos/owner/app/actions/runs/42/jobs[?]*) printf '%s\\n' "$JOBS" ;;
+  repos/owner/app/actions/runs/42/artifacts[?]*) printf '%s\\n' "$FILES" ;;
+  repos/owner/app/git/commits/*) printf '%s\\n' "$MERGE" ;;
   *) exit 2 ;;
 esac
 exit "$STATUS"
@@ -126,6 +131,60 @@ exit "$STATUS"
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+    def test_snapshot_requires_current_complete_pull_request_and_identical_sources(self):
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        head, base, pin = "a" * 40, "b" * 40, "c" * 40
+        scope = {"path": "YunaBraska/YunaBraska/.github/workflows/wc_app_changes.yml@" + pin}
+        local = {"ref": "refs/pull/12/merge", "sha": "d" * 40, "path": "owner/app/.github/workflows/ci.yml@" + "d" * 40}
+        run = dict(id=42, run_attempt=1, head_commit={"tree_id": tree}, head_sha=head, head_repository={"full_name": "owner/app"},
+                   path=".github/workflows/build-pr.yml", event="pull_request", conclusion="success", status="completed",
+                   created_at=datetime.now(timezone.utc).isoformat(),
+                   referenced_workflows=[scope, local, {"path": scope["path"].replace("app_changes", "cpp_macos_build")}])
+        merge = dict(tree={"sha": tree}, parents=[{"sha": base}, {"sha": head}])
+        gate = dict(name="CI", conclusion="success")
+        files = dict(total_count=2, artifacts=[dict(name="release-macos-" + arch, expired=False, size_in_bytes=31)
+                                              for arch in ("ARM64", "X64")])
+        env = dict(SNAPSHOT_WORKFLOW=pin, GITHUB_EVENT_NAME="push", PARENT_SHA=base, SNAPSHOT_TREE=tree,
+                   RUNS=json.dumps(dict(workflow_runs=[run])), JOBS=json.dumps(dict(jobs=[gate])),
+                   MERGE=json.dumps(merge), FILES=json.dumps(files), GITHUB_STEP_SUMMARY=str(self.root / "summary"))
+        self.assertEqual(self.decide("", **env).get("verified_run"), "42")
+        self.assertIn("owner/app/actions/runs/42", (self.root / "summary").read_text())
+        swift = dict(run, referenced_workflows=[scope, {"path": scope["path"].replace("app_changes", "swift_build_common")}])
+        workspace = dict(total_count=1, artifacts=[dict(name="build-workspace", expired=False, size_in_bytes=31)])
+        swift_env = dict(env, RUNS=json.dumps(dict(workflow_runs=[swift])), FILES=json.dumps(workspace))
+        self.assertEqual(self.decide("", **swift_env).get("verified_run"), "42")
+        workers = [{"path": scope["path"].replace("app_changes", "cpp_" + os_name + "_build")}
+                   for os_name in ("windows", "linux")]
+        for refs, names in (
+            ([scope, local, workers[0]], ["app-native-candidates-" + local["sha"], "release-windows-x86_64"]),
+            (run["referenced_workflows"] + workers, ["release-macos-ARM64", "release-macos-X64",
+              "release-linux-ARM64", "release-linux-X64", "release-windows-x86_64"]),
+        ):
+            native = dict(run, referenced_workflows=refs)
+            for count in range(len(names) + 1):
+                packages = [dict(name=name, expired=False, size_in_bytes=31) for name in names[:count]]
+                options = dict(env, RUNS=json.dumps(dict(workflow_runs=[native])),
+                               FILES=json.dumps(dict(total_count=count, artifacts=packages)))
+                self.assertEqual(bool(self.decide("", **options).get("verified_run")), count == len(names))
+        self.assertFalse(self.decide("auto", **env).get("verified_run"))
+        for change in (dict(head_repository={"full_name": "fork/app"}), dict(head_commit={"tree_id": head}),
+                       dict(path=".github/workflows/other.yml"), dict(conclusion="cancelled"), dict(event="push"), dict(run_attempt=2),
+                       dict(created_at="2001-01-01T10:00:00Z"), dict(referenced_workflows=[local])):
+            with self.subTest(change=change):
+                result = self.decide("", **dict(env, RUNS=json.dumps(dict(workflow_runs=[dict(run, **change)]))))
+                self.assertFalse(result.get("verified_run"))
+        for change in (dict(STATUS="1"), dict(RUNS="invalid"), dict(GITHUB_EVENT_NAME="workflow_dispatch"),
+                       dict(GITHUB_REF="refs/heads/topic"), dict(PARENT_SHA=head), dict(SNAPSHOT_TREE=""),
+                       dict(MERGE=json.dumps(dict(merge, tree={"sha": base}))),
+                       dict(JOBS=json.dumps(dict(jobs=[dict(gate, conclusion="failure")]))),
+                       dict(JOBS=json.dumps(dict(jobs=[dict(gate, name="Draft")]))),
+                       dict(FILES=json.dumps(dict(total_count=1, artifacts=files["artifacts"][:1]))),
+                       dict(FILES=json.dumps(dict(total_count=1, artifacts=[dict(name="reports", expired=False, size_in_bytes=31)]))),
+                       dict(FILES=json.dumps(dict(total_count=0, artifacts=[]))),
+                       dict(FILES=json.dumps(dict(files, artifacts=[dict(f, expired=True) for f in files["artifacts"]])))):
+            with self.subTest(change=change):
+                self.assertFalse(self.decide("", **dict(env, **change)).get("verified_run"))
 
     def test_only_product_changes_release_unless_forced(self):
         self.assertEqual(self.decide()["release"], "true")

@@ -11,7 +11,7 @@ flowchart LR
   P --> G[GitHub release]
 ```
 
-The native build verifies the product on pull requests and main. A snapshot never publishes a Git tag, GitHub release, Homebrew update or Sparkle feed. A successful main snapshot can trigger [internal TestFlight delivery](IOS_APP_STORE.md) without submitting the build for public review.
+A push to main [links verified PR previews or rebuilds](GITHUB_RELEASES.md#snapshot-verification). A snapshot never publishes a Git tag, GitHub release, Homebrew update or Sparkle feed. A successful main snapshot can trigger [internal TestFlight delivery](IOS_APP_STORE.md) without submitting the build for public review.
 
 ## Reusable workers
 

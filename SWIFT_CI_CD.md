@@ -20,8 +20,8 @@ Every build checks out one commit, resolves one version, tests it, creates a uni
 
 | Trigger | Version | Result |
 | --- | --- | --- |
-| Pull request | UTC `YYYY.M.D-SNAPSHOT` | Build and test only. |
-| Merge | UTC `YYYY.M.D-SNAPSHOT` | Build, test and one-day Actions artifact. |
+| Same-repository PR to main | UTC `YYYY.M.D-SNAPSHOT` | Build, test and retain previews for one day. |
+| Merge | UTC `YYYY.M.D-SNAPSHOT` | [Link the verified previews or rebuild](GITHUB_RELEASES.md#snapshot-verification). |
 | Weekly release with source changes | UTC `YYYY.M.D` | Tag, GitHub release, ZIP and DMG. |
 | Manual release | Same; `force` permits unchanged source | Same. |
 

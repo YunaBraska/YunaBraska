@@ -23,6 +23,18 @@ Store approval is asynchronous and is never a condition for this check.
 Non-app callers use `wc_github_create_release.yml` with `contents: write`.
 Only downloads from a different build `run_id` also need `actions: read`.
 
+## Snapshot verification
+
+On a push to main, the plan links the tested previews from a successful
+same-repository PR with the same Git tree, UTC date and shared workflow revision.
+The required CI check must cover the app. A different test merge, missing
+package or unavailable evidence triggers a full build. Run Snapshot manually
+to rebuild even when a matching preview exists.
+
+The link does not copy files or extend their retention. Signing jobs only
+use main sources or trusted main archives. Preflights and releases never
+use the PR shortcut.
+
 ## App publication
 
 Swift and native apps use `wc_app_delivery.yml`. Configure an `app-release`
