@@ -17,6 +17,64 @@ def jobs(file):
 
 
 class PackageDelivery(unittest.TestCase):
+    def test_winget_links_each_tested_archive_to_its_own_privacy_page(self):
+        steps = jobs("winget")["manifests"]["steps"]
+        script = next(step["run"] for step in steps if step.get("id") == "generate")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bucket").mkdir()
+            for repo, title in [("podlord", "PodLord"), ("SquadSpeak", "Squad Speak")]:
+                source = f"https://github.com/YunaBraska/{repo}"
+                package = {"version": "2026.12.28", "description": "Chat: local or remote", "license": "MIT",
+                           "homepage": f"https://yunabraska.github.io/{repo}/", "checkver": {"github": source},
+                           "architecture": {"64bit": {"url": source + "/releases/download/2026.12.28/app.zip",
+                                            "hash": "ab" * 32, "shortcuts": [["bin\\app.exe", title]]}}}
+                path = root / "bucket" / (repo.lower() + ".json")
+                path.write_text(json.dumps(package))
+
+            def generate():
+                return subprocess.run(["ruby", "-e", script], cwd=root, capture_output=True, text=True)
+
+            result = generate()
+            self.assertEqual(0, result.returncode, result.stderr)
+            for repo, name in [("podlord", "PodLord"), ("SquadSpeak", "SquadSpeak")]:
+                folder = root / "manifests/n/NanoNative" / name / "2026.12.28"
+                files = sorted(folder.glob("*.yaml"))
+                self.assertEqual(3, len(files))
+                docs = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e",
+                    'puts JSON.generate(ARGV.map { |f| YAML.safe_load(File.read(f)) })', *files]))
+                by_type = {doc["ManifestType"]: doc for doc in docs}
+                locale = by_type["defaultLocale"]
+                self.assertEqual("NanoNative." + name, locale["PackageIdentifier"])
+                self.assertEqual(f"https://yunabraska.github.io/{repo}/privacy.html", locale["PrivacyUrl"])
+                self.assertEqual(by_type["version"]["DefaultLocale"], locale["PackageLocale"])
+                self.assertEqual("bin/app.exe", by_type["installer"]["NestedInstallerFiles"][0]["RelativeFilePath"])
+                self.assertTrue(all(b"\r\n" in file.read_bytes() for file in files))
+
+            for bad in [{"homepage": ""}, {"homepage": "https://yunabraska.github.io/podlord/"},
+                        {"version": "2026.12.28-SNAPSHOT"}, {"checkver": {"github": "SquadSpeak"}}]:
+                with self.subTest(bad=bad):
+                    path.write_text(json.dumps(package | bad))
+                    self.assertNotEqual(0, generate().returncode)
+
+    def test_winget_rejects_missing_or_unavailable_privacy_links(self):
+        steps = jobs("winget")["manifests"]["steps"]
+        check = next(step["run"] for step in steps if step.get("id") == "privacy")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            curl = root / "curl"
+            curl.write_text('#!/bin/sh\nprintf "%s" "$STATUS"\n')
+            curl.chmod(0o700)
+            locale = root / "manifests/example.locale.en-US.yaml"
+            locale.parent.mkdir()
+            for url, status, ok in [("", "200", False), ("other/privacy.html", "200", False), ("privacy.html", "404", False),
+                                    ("privacy.html", "302", False), ("privacy.html", "200", True)]:
+                locale.write_text("PackageUrl: https://example.org/\n" +
+                                  ("PrivacyUrl: https://example.org/" + url if url else ""))
+                result = subprocess.run(["ruby", "-ryaml", "-e", check], cwd=root, capture_output=True,
+                    env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "STATUS": status})
+                self.assertEqual(ok, result.returncode == 0, (url, status))
+
     def test_snap_publishes_only_tested_archives_of_the_latest_trusted_release(self):
         flow = jobs("snap_package")
         upload = flow["publish"]

@@ -12,6 +12,7 @@ on:
       - .github/actions/maintenance-pr/**
       - .github/actions/app-version/**
       - .github/workflows/wc_snap_package.yml
+      - .github/workflows/wc_winget.yml
       - .github/scripts/python/test/package_deliveryTest.py
       - .github/workflows/weekly-maintenance.yml
       - .github/workflows/weekly-releases.yml
