@@ -55,7 +55,7 @@ jobs:
       - name: "🔢 Resolve Semver"
         id: semver_info
         if: steps.impact.outputs.latest_tag != ''
-        uses: YunaBraska/semver-info-action@180ebf79b3c81785c50cf1f198ee236fc5591504 # v3.0.4
+        uses: YunaBraska/semver-info-action@5d4033a0635ab8d987c8d14517d1dea646f32293 # v3.0.21
         with:
           semver-a: ${{ steps.impact.outputs.latest_tag }}
           semver-b: ${{ steps.impact.outputs.latest_tag }}

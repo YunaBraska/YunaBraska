@@ -95,7 +95,7 @@ jobs:
       - name: "🔢 Compare Upstream"
         id: semver_info
         if: inputs.upstream_repository != ''
-        uses: YunaBraska/semver-info-action@180ebf79b3c81785c50cf1f198ee236fc5591504 # v3.0.4
+        uses: YunaBraska/semver-info-action@5d4033a0635ab8d987c8d14517d1dea646f32293 # v3.0.21
         with:
           semver-a: ${{ steps.upstream_info.outputs.upstream_version }}
           semver-b: ${{ steps.impact.outputs.latest_tag }}
