@@ -95,7 +95,8 @@ case "$*" in
   *runs/99/artifacts*) echo 1 ;;
   "run download 99 "*) mkdir -p 99/windows-0; cp windows.jsonl 99/windows-0/ ;;
   *actions/artifacts?name=msix-request-*) echo "${SUBMITTED:-0}" ;;
-  *actions/runs/42/artifacts*) echo "${ARTIFACT:-7}" ;;
+  *actions/runs/42/artifacts?name=published-*) echo "${RECEIPTS:-1}" ;;
+  *actions/runs/42/artifacts?name=microsoft-store-msix-*) echo "${ARTIFACT:-7}" ;;
   *weekly-releases.yml/runs*) echo 11 ;;
   *podlord/releases/latest*) echo "$VERSION" ;;
   *docs/Page/_config.yml*) echo "microsoft_store_url: https://apps.microsoft.com/detail/1234567890AB" ;;
@@ -118,10 +119,6 @@ case "$*" in
   "release list --repo YunaBraska/invalid "*) echo HEAD ;;
   "release list --repo YunaBraska/"*) printf '%s\\n' "$TAG" ;;
   *actions/workflows/release.yml/dispatches*) echo 42 ;;
-  *actions/runs/42/jobs*)
-    jq -n --arg name "${JOB:-delivery / delivery / release}" --arg conclusion "${PUBLISHED:-success}" \
-      --arg msix "${MSIX:-success}" '{total_count: 2, jobs: [{name: $name, conclusion: $conclusion},
-      {name: "Windows / Package and start installed MSIX", conclusion: $msix}]}' ;;
   *actions/runs/42) echo "$INFO" ;;
   *commits/*) echo "$COMMIT" ;;
   "workflow run store-submission.yml "*"-f product=podlord "*) exit 0 ;;
@@ -280,18 +277,21 @@ esac
             else:
                 self.assertIn("run=42", self.out.read_text())
 
-    def test_store_requires_the_original_successful_jobs_and_does_not_repeat(self):
+    def test_manual_store_run_also_requires_a_publication_receipt(self):
+        result = self.step("lookup", WORKFLOW.with_name("store-submission.yml"), COMMIT="abc",
+                           PRODUCT="podlord", PLATFORM="WINDOWS", VERSION="2026.12.15", RECEIPTS="0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.out.exists())
+
+    def test_store_requires_the_original_publication_and_package_and_does_not_repeat(self):
         run = dict(event="workflow_dispatch", head_branch="main", run_attempt=1, head_sha="abc", conclusion="success")
         env = dict(REPO="YunaBraska/podlord", PREVIOUS="2026.12.8", ID="42", TAG="2026.12.15", COMMIT="abc")
         for overrides, changes, status in [
             ({}, {}, "submit"), ({}, {"conclusion": "failure"}, "submit"),
-            ({"PUBLISHED": "skipped", "TAG": "2026.12.8"}, {"conclusion": "failure"}, "skip"),
-            ({"PUBLISHED": "skipped", "COMMIT": "replacement"}, {"conclusion": "failure"}, "skip"),
-            ({"JOB": "Release / Deliver", "PUBLISHED": "skipped"}, {"conclusion": "failure"}, "skip"),
-            ({"PUBLISHED": "failure"}, {"conclusion": "failure"}, "error"),
-            ({"MSIX": "failure"}, {}, "error"), ({"MSIX": "skipped"}, {}, "error"),
-            ({"PUBLISHED": "skipped"}, {}, "error"), ({"COMMIT": "wrong"}, {}, "error"),
-            ({"JOB": "delivery / verify / Linux · release"}, {}, "error"),
+            ({"RECEIPTS": "0", "TAG": "2026.12.8"}, {"conclusion": "failure"}, "skip"),
+            ({"RECEIPTS": "0", "COMMIT": "replacement"}, {"conclusion": "failure"}, "skip"),
+            ({"RECEIPTS": "0"}, {}, "error"), ({"RECEIPTS": "2"}, {}, "error"),
+            ({"COMMIT": "wrong"}, {}, "error"),
             ({"TAG": "2026.12.8"}, {}, "skip"), ({}, {"run_attempt": 2}, "error"),
             ({}, {"conclusion": None}, "skip"), ({}, {"conclusion": "cancelled"}, "skip"),
             ({"SUBMITTED": "1"}, {}, "skip"), ({"ARTIFACT": "null"}, {}, "error")
@@ -301,6 +301,7 @@ esac
                 self.assertEqual(result.returncode == 0, status != "error", result.stderr)
                 calls = self.calls.read_text()
                 self.assertNotIn("displayTitle", calls)
+                self.assertNotIn("/jobs", calls)
                 self.assertEqual(calls.count("workflow run store-submission.yml"), int(status == "submit"))
                 if status == "submit":
                     self.assertIn("actions/artifacts?name=msix-request-podlord-7", calls)

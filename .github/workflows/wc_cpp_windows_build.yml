@@ -76,11 +76,14 @@ jobs:
         with:
           version: v0.16.0
           disable_annotations: true
-      - name: "🧾 Identify MSVC dependency cache inputs"
-        id: msvc-cache
+      - name: "🧾 Identify dependency cache inputs"
+        id: files
+        uses: $/.github/actions/cache-inputs
         env:
           CACHE_INPUTS: ${{ inputs.cache_inputs }}
-          CACHE_QT: ${{ inputs.qt_version }}:${{ inputs.qt_modules }}
+          CACHE_VARIANT: ${{ inputs.qt_version }}:${{ inputs.qt_modules }}:${{ env.CMAKE_C_COMPILER_LAUNCHER }}:${{ env.CMAKE_CXX_COMPILER_LAUNCHER }}
+      - name: "🧰 Identify MSVC and Windows SDK"
+        id: msvc-cache
         shell: pwsh
         run: |
           $compiler = Get-Command cl.exe -ErrorAction Stop
@@ -93,25 +96,12 @@ jobs:
           "sdk=$sdkKey" >> $env:GITHUB_OUTPUT
           Write-Host "Using cl.exe $version at $($compiler.Source)"
           Write-Host "Using Windows SDK $sdk"
-          $files = @($env:CACHE_INPUTS | ConvertFrom-Json | ForEach-Object {
-            Resolve-Path -Path $_ -ErrorAction Stop | ForEach-Object {
-              $item = Get-Item -LiteralPath $_.ProviderPath -ErrorAction Stop
-              if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -File -Recurse }
-              else { $item }
-            }
-          } | Sort-Object FullName -Unique)
-          if (-not $files.Count) { throw 'Dependency cache input files are missing' }
-          $hashes = $files | ForEach-Object { $_.FullName.Substring($env:GITHUB_WORKSPACE.Length) + ':' + (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
-          $hashes += $env:CACHE_QT
-          $hashes += "$env:CMAKE_C_COMPILER_LAUNCHER|$env:CMAKE_CXX_COMPILER_LAUNCHER"
-          $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($hashes -join "`n"))))
-          "inputs=$digest" >> $env:GITHUB_OUTPUT
       - name: "📥 Restore Dependencies"
         id: dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ inputs.cache_paths }}
-          key: windows-dependencies-${{ runner.os }}-${{ runner.arch }}${{ steps.rust.outputs.cache-key }}-msvc-${{ steps.msvc-cache.outputs.version }}-sdk-${{ steps.msvc-cache.outputs.sdk }}-${{ steps.msvc-cache.outputs.inputs }}
+          key: windows-dependencies-${{ runner.os }}-${{ runner.arch }}${{ steps.rust.outputs.cache-key }}-msvc-${{ steps.msvc-cache.outputs.version }}-sdk-${{ steps.msvc-cache.outputs.sdk }}-${{ steps.files.outputs.digest }}
       - name: "🛠️ Install Qt MSVC"
         uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125
         with:

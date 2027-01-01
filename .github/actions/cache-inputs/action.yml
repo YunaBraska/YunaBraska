@@ -8,7 +8,7 @@ runs:
   using: composite
   steps:
     - id: files
-      shell: python3 -I {0}
+      shell: ${{ runner.os == 'Windows' && 'python -I {0}' || 'python3 -I {0}' }}
       run: |
         import glob, hashlib, json, os, pathlib
 
@@ -21,7 +21,7 @@ runs:
             if not files:
                 raise SystemExit(f"No dependency cache input matches {pattern!r}")
             paths.update(files)
-        digest = hashlib.sha256()
+        digest = hashlib.sha256(os.environ.get("CACHE_VARIANT", "").encode())
         for name in sorted(paths):
             digest.update(name.encode() + b"\0" + pathlib.Path(name).read_bytes())
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:

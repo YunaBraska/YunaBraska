@@ -55,14 +55,14 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: "🧑‍💻 Checkout"
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
       - name: 📥 Download verified native Store inputs
         if: inputs.qualified_run != ''
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.qualified_run }}
@@ -181,7 +181,7 @@ jobs:
           keychain: ${{ steps.signing.outputs.keychain }}
 
       - name: "📦 Upload Store Package"
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ios-app-store-package
           if-no-files-found: error

@@ -43,6 +43,7 @@ def product_file(path):
     if item.parts[0] in {"scripts", "tools"} or path.startswith("native/tools/"):
         return (item.name.startswith(("package", "build_release", "merge-native", "prune_", "generate_spdx",
                                       "write-oauth", "install-native-ios-privacy", "ios-signing"))
+                or item.name == "qt-version"  # Qt libraries ship inside the app.
                 or item.suffix in {".plist", ".xcprivacy", ".entitlements", ".cmake", ".diff", ".patch"}
                 or any("package-app" in part for part in item.parts))
     if "wrapper" in item.parts and "gradle" in item.parts:

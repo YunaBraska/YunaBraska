@@ -70,7 +70,9 @@ jobs:
       - name: 🔍 Require verified assets before requesting a publisher token
         env:
           ARTIFACT: ${{ inputs.artifact_name }}
-        run: test -n "$ARTIFACT"
+        run: |
+          test -n "$ARTIFACT"
+          echo "$GITHUB_SHA" > "$RUNNER_TEMP/release-commit"
       - name: 🔑 Request release token
         id: publisher
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -89,3 +91,10 @@ jobs:
           release_notes_file: ${{ inputs.release_notes_file }}
           release_notes_prefix: ${{ inputs.release_notes_prefix }}
           version: ${{ inputs.version }}
+      - name: 🧾 Record publication for independent store jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: published-${{ inputs.version }}
+          path: ${{ runner.temp }}/release-commit
+          if-no-files-found: error
+          retention-days: 14

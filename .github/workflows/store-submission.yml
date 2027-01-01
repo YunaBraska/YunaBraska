@@ -85,8 +85,7 @@ jobs:
                | select(.workflow_run.id as $id | $runs | index($id))]
               | if length == 1 then .[0] | [.id, .workflow_run.id] | @tsv else error("Expected one unexpired stable MSIX artifact") end')
             read -r artifact run <<< "$id"
-            gh api "$repo/actions/runs/$run/jobs?per_page=100" | jq -e '[.jobs[] | select(.conclusion == "success") | .name] |
-                  any(endswith(" / release")) and any(endswith(" / Package and start installed MSIX"))'
+            test "$(gh api "$repo/actions/runs/$run/artifacts?name=published-$VERSION" --jq '[.artifacts[] | select(.expired == false)] | length')" = 1
             printf 'artifact=%s\nrun=%s\nproduct=%s\nidentity=%s\n' "$artifact" "$run" "$product" "$identity" >> "$GITHUB_OUTPUT"
           else
             bundle=$(product_file docs/app-store/metadata.md | awk -F'`' '/^\| Bundle ID \| / {print $2}')
@@ -102,7 +101,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: 🧑‍💻 Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: .github/actions/store-candidate
           persist-credentials: false
