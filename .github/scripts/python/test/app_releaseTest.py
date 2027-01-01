@@ -208,13 +208,18 @@ exit "$STATUS"
         self.git("tag", "2024.2.29")
         for name in ("mvnw", "mvnw.cmd", ".mvn/wrapper/maven-wrapper.properties", "gradlew",
                      "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", ".swift-version", "rust-toolchain.toml",
-                     "Tools/qt-version", "scripts/check.sh", "scripts/format.sh", "scripts/check_coverage.sh",
+                     "Tools/formatter-version", "scripts/check.sh", "scripts/format.sh", "scripts/check_coverage.sh",
                      "scripts/generate-doc-screenshots.sh", "snap/test-installed.sh", "cmake/DiscoverTests.cmake",
                      "IssueLight/ReviewUITests/Login.swift", "app/src/test/java/Unit.java", "doc/manuals/logo.png",
                      "test/example.ts", "src/index.spec.ts", "jest.config.js", "Makefile", "Brewfile"):
             self.change(name)
         self.assertEqual(self.decide()["release"], "false")
         self.change("src/main/resources/templates/README.md")
+        self.assertEqual(self.decide()["release"], "true")
+
+    def test_bundled_qt_updates_ship_without_source_changes(self):
+        self.git("tag", "2024.2.29")
+        self.change("tools/qt-version")
         self.assertEqual(self.decide()["release"], "true")
 
     def test_release_inputs_behind_a_large_diff_and_a_revert(self):
