@@ -92,3 +92,27 @@ jobs:
           path: manifests/
           if-no-files-found: error
           retention-days: 14
+
+  windows:
+    needs: manifests
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winget-manifests
+          path: manifests
+      - name: Validate, install and remove each local manifest
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $packages = @(Get-ChildItem 'manifests/n/NanoNative/*/*/*.installer.yaml')
+          if (!$packages.Count) { throw 'No installers to test' }
+          winget --version
+          winget settings --enable LocalManifestFiles
+          foreach ($package in $packages) {
+            $folder = $package.DirectoryName
+            winget validate --manifest $folder
+            winget install --manifest $folder --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
+            winget uninstall --manifest $folder --silent --disable-interactivity
+          }
