@@ -118,14 +118,20 @@ jobs:
           }
           winget --version
           winget settings --enable LocalManifestFiles
-          # A new package has no catalog ID yet. Use its local manifest for removal
-          # and keep the unrelated Store source off this disposable runner.
-          winget source remove --name msstore
+          $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
           foreach ($package in $packages) {
             $folder = $package.DirectoryName
             winget validate --manifest $folder
             winget install --manifest $folder --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
-            winget uninstall --manifest $folder --silent --disable-interactivity
+            # A local portable install need not have a public catalog entry yet.
+            $id = $package.Name.Replace('.installer.yaml', '')
+            $installed = @(Get-ItemProperty "HKCU:\$uninstall\$($id)_*", "HKLM:\$uninstall\$($id)_*")
+            $installed | Format-Table PSChildName, DisplayVersion, Publisher
+            if ($installed.Count -ne 1 -or $installed[0].DisplayVersion -ne $package.Directory.Name) {
+              throw "Expected one installation of $id at the tested version"
+            }
+            winget uninstall --product-code $installed[0].PSChildName --source winget --silent --disable-interactivity
+            if (Test-Path -LiteralPath $installed[0].PSPath) { throw "$id was not removed" }
           }
 
   submit:
