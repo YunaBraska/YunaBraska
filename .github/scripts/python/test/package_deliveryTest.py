@@ -1,5 +1,6 @@
 """Exercise release decisions on real Git history without publishing packages."""
 from pathlib import Path
+import hashlib
 import json
 import os
 import subprocess
@@ -17,6 +18,87 @@ def jobs(file):
 
 
 class PackageDelivery(unittest.TestCase):
+    def test_only_the_scheduled_coordinator_can_submit_windows_tested_manifests(self):
+        flow = jobs("winget")
+        for job in ("manifests", "windows"):
+            self.assertNotIn("secrets.", json.dumps(flow[job]))
+        self.assertEqual("manifests", flow["windows"]["needs"])
+        self.assertEqual("windows", flow["submit"]["needs"])
+        self.assertIn("github.event_name == 'schedule'", flow["submit"]["if"])
+        self.assertIn("github.ref == 'refs/heads/main'", flow["submit"]["if"])
+        self.assertIn("github.repository == 'YunaBraska/YunaBraska'", flow["submit"]["if"])
+        for job in ("windows", "submit"):
+            download = next(step for step in flow[job]["steps"] if "download-artifact@" in step.get("uses", ""))
+            self.assertEqual("winget-manifests", download["with"]["name"])
+
+    def test_winget_submits_one_version_and_resumes_only_its_own_draft(self):
+        script = WORKFLOWS.parent / "scripts/submit-winget.rb"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "manifests/n/NanoNative/Example/2026.12.28"
+            path.mkdir(parents=True)
+            for suffix in ("", ".installer", ".locale.en-US"):
+                (path / f"NanoNative.Example{suffix}.yaml").write_text(f"PackageName: Example\n# {suffix}\n")
+            archive = "https://github.com/YunaBraska/Example/releases/download/2026.12.28/package.zip"
+            (path / "NanoNative.Example.installer.yaml").write_text(
+                f"Installers:\n- InstallerUrl: {archive}\n  InstallerSha256: {'AB' * 32}\n")
+            release = {"tag_name": "2026.12.28", "author": {"login": "nanonative-release-publisher[bot]"},
+                       "assets": [{"browser_download_url": archive, "digest": "sha256:" + "ab" * 32}]}
+            gh = root / "gh"
+            gh.write_text("""#!/usr/bin/env python3
+import json, sys
+with open("calls", "a") as out:
+    print(json.dumps([sys.argv[2], json.load(sys.stdin) if "--input" in sys.argv else sys.argv[1:]]), file=out)
+with open("responses") as stream:
+    responses = json.load(stream)
+print(json.dumps(responses.pop(0)))
+with open("responses", "w") as stream:
+    json.dump(responses, stream)
+""")
+            gh.chmod(0o700)
+
+            def submit(*responses, publish=True, success=True):
+                (root / "responses").write_text(json.dumps(responses))
+                (root / "calls").write_text("")
+                result = subprocess.run(["ruby", script, *(["--submit"] if publish else [])], cwd=root,
+                    env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}, text=True, capture_output=True)
+                self.assertEqual(success, result.returncode == 0, result.stderr)
+                self.assertEqual([], json.loads((root / "responses").read_text()))
+                return [json.loads(line)[1] for line in (root / "calls").read_text().splitlines()]
+
+            upstream = {"base": {"oid": "base"}, "versions": {"entries": [{"name": "2026.12.8"}]},
+                        "previous": {"nodes": []}}
+            state = {"upstream": upstream, "fork": {"branch": None}, "active": {"issueCount": 0}}
+            self.assertEqual(2, len(submit({"data": state}, release, publish=False)))
+            self.assertEqual(2, len(submit({"data": state}, release | {"tag_name": "2027.1.1"})))
+            submit({"data": state}, release | {"assets": []}, success=False)
+            submit({"data": state}, release | {"assets": [{"browser_download_url": archive, "digest": "other"}]}, success=False)
+            submit({"data": state}, release | {"author": {"login": "other"}}, success=False)
+            for condition in ({"active": {"issueCount": 1}},
+                              {"upstream": upstream | {"previous": {"nodes": [{"state": "CLOSED"}]}}},
+                              {"upstream": {"versions": {"entries": [{"name": "2026.12.28"}]}}}):
+                self.assertEqual(1, len(submit({"data": state | condition})))
+            files = [{"filename": str(f.relative_to(root)), "status": "added",
+                      "sha": hashlib.sha1(f"blob {f.stat().st_size}\0".encode() + f.read_bytes()).hexdigest()}
+                     for f in path.iterdir()]
+            fork = "YunaBraska/winget-pkgs"
+            draft = {"number": 123, "html_url": "url", "draft": True, "head": {"sha": "tip", "repo": {"full_name": fork}}}
+            commit = {"data": {"createCommitOnBranch": {"commit": {"oid": "tip"}}}}
+            calls = submit({"data": state}, release, {}, commit, draft, files, {})
+            self.assertTrue(calls[4]["draft"])
+            self.assertEqual(["pr", "ready", "123", "--repo", "microsoft/winget-pkgs"], calls[-1])
+            existing = {"number": 123, "url": "url", "state": "OPEN", "isDraft": True, "headRefOid": "tip",
+                        "headRepository": {"nameWithOwner": fork}}
+            retry = {"data": {"upstream": upstream | {"previous": {"nodes": [existing]}},
+                              "active": {"issueCount": 1}, "fork": {"branch": {"target": {"oid": "tip"}}}}}
+            self.assertEqual(calls[-1], submit(retry, release, files, {})[-1])
+            submit(retry, release, files[:-1], success=False)
+            submit(retry, release, files[:-1] + [files[-1] | {"sha": "changed"}], success=False)
+            orphan = {"data": state | {"fork": retry["data"]["fork"]}}
+            resume = submit(orphan, release, {"ahead_by": 1, "files": files}, draft, files, {})
+            self.assertEqual(calls[-1], resume[-1])
+            submit(orphan, release, {"ahead_by": 1, "files": files[:-1]}, success=False)
+
     def test_winget_links_each_tested_archive_to_its_own_privacy_page(self):
         steps = jobs("winget")["manifests"]["steps"]
         script = next(step["run"] for step in steps if step.get("id") == "generate")

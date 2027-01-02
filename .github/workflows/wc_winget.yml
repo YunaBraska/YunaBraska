@@ -1,14 +1,17 @@
-name: Prepare WinGet manifests
+name: Validate and submit WinGet manifests
 
 on:
   workflow_call:
+    secrets:
+      BOT_TOKEN:
+        required: true
     inputs:
       revision:
         description: Exact Scoop bucket commit tested on Windows.
         required: true
         type: string
   pull_request:
-    paths: [.github/workflows/wc_winget.yml]
+    paths: [.github/workflows/wc_winget.yml, .github/scripts/submit-winget.rb]
 
 permissions:
   contents: read
@@ -92,3 +95,60 @@ jobs:
           path: manifests/
           if-no-files-found: error
           retention-days: 14
+
+  windows:
+    needs: manifests
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winget-manifests
+          path: manifests
+      - name: Validate, install and remove each local manifest
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $packages = @(Get-ChildItem 'manifests/n/NanoNative/*/*/*.installer.yaml')
+          if (!$packages.Count) { throw 'No installers to test' }
+          # The hosted image can predate the manifest schema required by Microsoft.
+          if ([version](winget --version).TrimStart('v') -lt [version]'1.28.0') {
+            Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force
+            Repair-WinGetPackageManager -Latest
+          }
+          winget --version
+          winget settings --enable LocalManifestFiles
+          $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          foreach ($package in $packages) {
+            $folder = $package.DirectoryName
+            winget validate --manifest $folder
+            winget install --manifest $folder --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
+            # A local portable install need not have a public catalog entry yet.
+            $id = $package.Name.Replace('.installer.yaml', '')
+            $installed = @(Get-ItemProperty "HKCU:\$uninstall\$($id)_*", "HKLM:\$uninstall\$($id)_*")
+            $installed | Format-Table PSChildName, DisplayVersion, Publisher
+            if ($installed.Count -ne 1 -or $installed[0].DisplayVersion -ne $package.Directory.Name) {
+              throw "Expected one installation of $id at the tested version"
+            }
+            winget uninstall --product-code $installed[0].PSChildName --source winget --silent --disable-interactivity
+            if (Test-Path -LiteralPath $installed[0].PSPath) { throw "$id was not removed" }
+          }
+
+  submit:
+    needs: windows
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'YunaBraska/YunaBraska'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winget-manifests
+          path: manifests
+      - name: Submit each tested version to microsoft/winget-pkgs
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: ruby .github/scripts/submit-winget.rb --submit

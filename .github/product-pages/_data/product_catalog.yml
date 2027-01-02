@@ -13,6 +13,7 @@
   platforms: [macOS]
 - name: PodLord
   url: https://yunabraska.github.io/podlord/
+  winget: NanoNative.PodLord
   summary: Find a failing Kubernetes pod and follow it to its logs.
   platforms: [macOS, Windows, Linux]
 - name: Sentrio

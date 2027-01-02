@@ -31,6 +31,7 @@ flowchart LR
 | Publish a tested app release | App repository | [GitHub App in the main-only release environment](GITHUB_RELEASES.md#app-publication) | One temporary token for the current repository. |
 | Update Homebrew casks and formulae | `YunaBraska/homebrew-tap` | Its `GITHUB_TOKEN` | The updater and tap are the same repository. |
 | Update Scoop manifests | `YunaBraska/YunaBraska` | `BOT_TOKEN` | The bucket runs its normal Windows PR check without the cross-repository credential. |
+| Submit WinGet manifests | `YunaBraska/YunaBraska` | `BOT_TOKEN` | Only the scheduled main workflow can open a Microsoft PR from the publisher's fork after native install tests. |
 | Validate a maintenance PR | Source repository | Its `GITHUB_TOKEN` | The updater dispatches its existing PR-build workflow for the exact commit. |
 
 Node and Maven Wrapper share [one maintenance action](.github/actions/maintenance-pr/action.yml). It reuses open PRs and dispatches `build-pr.yml` on their exact branch because PRs created with `GITHUB_TOKEN` may not start checks. Only this dispatch requires `actions: write`. Central maintenance checks the exact commit before merging. Dependabot and human PRs still use ordinary PR checks.
@@ -139,16 +140,22 @@ review and Scoop do not wait for each other's approval.
 
 ## WinGet manifests
 
-After the Windows install test, [WinGet](.github/workflows/wc_winget.yml) reads
-the same Scoop commit. Each portable ZIP gets its own manifest set and the
-product site's verified privacy link. The `winget-manifests` artifact is for
-review, not publication. Submit one version of one package per Microsoft PR.
-No separate product list or publishing token is needed.
+After the Scoop install test, [WinGet](.github/workflows/wc_winget.yml) uses
+the same bucket revision and verifies each product's privacy URL. A Windows
+runner validates, installs and removes the resulting `winget-manifests`
+artifact without publishing credentials. Pull requests stop here.
 
-In the WinGet fork, download the checked files into the manifest tree with
-`gh run download RUN_ID -R YunaBraska/YunaBraska -n winget-manifests -D manifests`.
-Select only the new package version and run `winget validate --manifest VERSION_FOLDER`
-on Windows before opening or updating its PR.
+On scheduled main runs, the [publisher](.github/scripts/submit-winget.rb)
+rechecks the latest release and checksum. It needs permission to write branches
+in `YunaBraska/winget-pkgs` and open PRs against `microsoft/winget-pkgs`.
+It opens one draft per package version and requests review only after comparing
+all three files with the tested artifact. Existing submissions are not replaced.
+Rerun the failed job to resume an unchanged draft. For a read-only preview,
+download the artifact into `manifests/` and run `ruby .github/scripts/submit-winget.rb`.
+
+Only add `winget: Publisher.Product` to the product catalog after the package
+appears in `winget show --id Publisher.Product --exact --source winget`.
+The Microsoft Store link and its `msstore` command are independent.
 
 ## Microsoft Store updates
 
