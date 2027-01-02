@@ -197,6 +197,8 @@ jobs:
     uses: ./.github/workflows/wc_winget.yml
     with:
       revision: ${{ needs.scoop.outputs.head }}
+    secrets:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
 
   merge:
     name: 🪣 Merge tested packages
