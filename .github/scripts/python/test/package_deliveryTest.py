@@ -39,6 +39,11 @@ class PackageDelivery(unittest.TestCase):
             path.mkdir(parents=True)
             for suffix in ("", ".installer", ".locale.en-US"):
                 (path / f"NanoNative.Example{suffix}.yaml").write_text(f"PackageName: Example\n# {suffix}\n")
+            archive = "https://github.com/YunaBraska/Example/releases/download/2026.12.28/package.zip"
+            (path / "NanoNative.Example.installer.yaml").write_text(
+                f"Installers:\n- InstallerUrl: {archive}\n  InstallerSha256: {'AB' * 32}\n")
+            release = {"tag_name": "2026.12.28", "author": {"login": "nanonative-release-publisher[bot]"},
+                       "assets": [{"browser_download_url": archive, "digest": "sha256:" + "ab" * 32}]}
             gh = root / "gh"
             gh.write_text("""#!/usr/bin/env python3
 import json, sys
@@ -64,7 +69,11 @@ with open("responses", "w") as stream:
             upstream = {"base": {"oid": "base"}, "versions": {"entries": [{"name": "2026.12.8"}]},
                         "previous": {"nodes": []}}
             state = {"upstream": upstream, "fork": {"branch": None}, "active": {"issueCount": 0}}
-            self.assertEqual(1, len(submit({"data": state}, publish=False)))
+            self.assertEqual(2, len(submit({"data": state}, release, publish=False)))
+            self.assertEqual(2, len(submit({"data": state}, release | {"tag_name": "2027.1.1"})))
+            submit({"data": state}, release | {"assets": []}, success=False)
+            submit({"data": state}, release | {"assets": [{"browser_download_url": archive, "digest": "other"}]}, success=False)
+            submit({"data": state}, release | {"author": {"login": "other"}}, success=False)
             for condition in ({"active": {"issueCount": 1}},
                               {"upstream": upstream | {"previous": {"nodes": [{"state": "CLOSED"}]}}},
                               {"upstream": {"versions": {"entries": [{"name": "2026.12.28"}]}}}):
@@ -75,15 +84,20 @@ with open("responses", "w") as stream:
             fork = "YunaBraska/winget-pkgs"
             draft = {"number": 123, "html_url": "url", "draft": True, "head": {"sha": "tip", "repo": {"full_name": fork}}}
             commit = {"data": {"createCommitOnBranch": {"commit": {"oid": "tip"}}}}
-            calls = submit({"data": state}, {}, commit, draft, files, {})
-            self.assertTrue(calls[3]["draft"])
+            calls = submit({"data": state}, release, {}, commit, draft, files, {})
+            self.assertTrue(calls[4]["draft"])
             self.assertEqual(["pr", "ready", "123", "--repo", "microsoft/winget-pkgs"], calls[-1])
             existing = {"number": 123, "url": "url", "state": "OPEN", "isDraft": True, "headRefOid": "tip",
                         "headRepository": {"nameWithOwner": fork}}
             retry = {"data": {"upstream": upstream | {"previous": {"nodes": [existing]}},
                               "active": {"issueCount": 1}, "fork": {"branch": {"target": {"oid": "tip"}}}}}
-            self.assertEqual(calls[-1], submit(retry, files, {})[-1])
-            submit(retry, files[:-1], success=False)
+            self.assertEqual(calls[-1], submit(retry, release, files, {})[-1])
+            submit(retry, release, files[:-1], success=False)
+            submit(retry, release, files[:-1] + [files[-1] | {"sha": "changed"}], success=False)
+            orphan = {"data": state | {"fork": retry["data"]["fork"]}}
+            resume = submit(orphan, release, {"ahead_by": 1, "files": files}, draft, files, {})
+            self.assertEqual(calls[-1], resume[-1])
+            submit(orphan, release, {"ahead_by": 1, "files": files[:-1]}, success=False)
 
     def test_winget_links_each_tested_archive_to_its_own_privacy_page(self):
         steps = jobs("winget")["manifests"]["steps"]

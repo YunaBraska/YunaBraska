@@ -3,6 +3,7 @@ require "base64"
 require "digest"
 require "json"
 require "open3"
+require "yaml"
 
 UPSTREAM = "microsoft/winget-pkgs"
 FORK = "YunaBraska/winget-pkgs"
@@ -47,6 +48,13 @@ def submit(folder)
   pr = upstream.fetch("previous").fetch("nodes").first
   return puts(pr["url"]) if pr && (!pr["isDraft"] || pr["state"] != "OPEN")
   return puts("Another submission is pending") if state.fetch("active").fetch("issueCount") > (pr ? 1 : 0)
+  # Another release can overtake this one while Windows is installing it.
+  release = api("repos/YunaBraska/#{name}/releases/latest")
+  return puts("Superseded by #{release.fetch('tag_name')}") if release.fetch("tag_name") != version
+  raise "Unexpected release publisher" unless release.dig("author", "login") == "nanonative-release-publisher[bot]"
+  installer = YAML.safe_load(File.read("#{folder}/#{id}.installer.yaml")).fetch("Installers").fetch(0)
+  asset = release.fetch("assets").find { |a| a["browser_download_url"] == installer.fetch("InstallerUrl") }
+  raise "Release archive changed" unless asset && asset["digest"] == "sha256:" + installer.fetch("InstallerSha256").downcase
   files = ["", ".installer", ".locale.en-US"].map do |suffix|
     path = "#{folder}/#{id}#{suffix}.yaml"
     {path: path, contents: Base64.strict_encode64(File.binread(path))}
@@ -55,21 +63,35 @@ def submit(folder)
   return puts("Would submit: #{title}") unless ARGV == ["--submit"]
   head = state.fetch("fork").dig("branch", "target", "oid")
   base = upstream.fetch("base").fetch("oid")
+  expected = files.to_h do |file|
+    data = Base64.strict_decode64(file[:contents])
+    [file[:path], Digest::SHA1.hexdigest("blob #{data.bytesize}\0" + data)]
+  end
+  verify = lambda do |diff|
+    raise "Unexpected manifest changes" unless diff.all? { |file| file["status"] == "added" } &&
+      diff.to_h { |file| [file["filename"], file["sha"]] } == expected
+  end
+  # A retry may find an empty branch based on yesterday's master, or a
+  # complete commit with no PR. Never overwrite or submit unrelated changes.
+  if head && !pr && head != base
+    comparison = api("repos/#{FORK}/compare/#{base}...#{head}")
+    if comparison.fetch("ahead_by").zero?
+      base = head
+    else
+      verify.call(comparison.fetch("files"))
+    end
+  end
   unless head
     api("repos/#{FORK}/git/refs", ref: "refs/heads/#{branch}", sha: base)
     head = base
   end
   if head == base
-    result = graphql(<<~GRAPHQL, {input: {branch: {repositoryNameWithOwner: FORK, branchName: branch}, expectedHeadOid: base, message: {headline: title}, fileChanges: {additions: files}}})
+    input = {branch: {repositoryNameWithOwner: FORK, branchName: branch}, expectedHeadOid: base,
+             message: {headline: title}, fileChanges: {additions: files}}
+    result = graphql(<<~GRAPHQL, {input: input})
       mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input:$input) { commit { oid } } }
     GRAPHQL
     head = result.fetch("createCommitOnBranch").fetch("commit").fetch("oid")
-  end
-  # A retry may find a branch or draft created before a network interruption.
-  # Only advance our own exact three files. Never overwrite a maintainer's edits.
-  expected = files.to_h do |file|
-    data = Base64.strict_decode64(file[:contents])
-    [file[:path], Digest::SHA1.hexdigest("blob #{data.bytesize}\0" + data)]
   end
   unless pr
     body = "Submit #{id} #{version} from the publisher's stable Windows release.\n\n" \
@@ -82,9 +104,7 @@ def submit(folder)
           "headRepository" => {"nameWithOwner" => created.dig("head", "repo", "full_name")}}
   end
   raise "Unexpected draft" unless pr["headRefOid"] == head && pr.dig("headRepository", "nameWithOwner") == FORK
-  diff = api("repos/#{UPSTREAM}/pulls/#{pr.fetch('number')}/files")
-  raise "Unexpected PR contents" unless diff.all? { |file| file["status"] == "added" } &&
-    diff.to_h { |file| [file["filename"], file["sha"]] } == expected
+  verify.call(api("repos/#{UPSTREAM}/pulls/#{pr.fetch('number')}/files"))
   puts pr["url"]
   system("gh", "pr", "ready", pr["number"].to_s, "--repo", UPSTREAM, exception: true)
 end

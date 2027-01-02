@@ -35,10 +35,14 @@
     {% include download-row.html channel="opendmg" platform="macOS" url=site.opendmg_url %}
   {% endif %}
   {% if site.microsoft_store_url %}
-    {% include download-row.html channel="microsoft-store" platform="Windows" url=site.microsoft_store_url %}
     {% assign store_id = site.microsoft_store_url | split: '/' | last %}
-    {% capture winget %}<pre><code>winget install {{ store_id }} -s msstore</code></pre>{% endcapture %}
-    {% include download-row.html channel="winget" platform="Windows" body=winget %}
+    {% capture store %}<pre><code>winget install {{ store_id | escape }} -s msstore</code></pre>{% endcapture %}
+    {% include download-row.html channel="microsoft-store" platform="Windows" url=site.microsoft_store_url body=store %}
+  {% endif %}
+  {% assign product = site.data.product_catalog | where: "name", site.product | first %}
+  {% if product.winget %}
+    {% capture winget %}<pre><code>winget install --id {{ product.winget | escape }} --exact --source winget</code></pre>{% endcapture %}
+    {% include download-row.html channel="winget" platform="Windows (community)" body=winget %}
   {% endif %}
   {% if page.chocolatey %}
     {% assign package_url = 'https://community.chocolatey.org/packages/' | append: page.chocolatey %}
