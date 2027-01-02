@@ -108,6 +108,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $packages = @(Get-ChildItem 'manifests/n/NanoNative/*/*/*.installer.yaml')
           if (!$packages.Count) { throw 'No installers to test' }
+          # The hosted image can predate the manifest schema required by Microsoft.
+          if ([version](winget --version).TrimStart('v') -lt [version]'1.28.0') {
+            Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force
+            Repair-WinGetPackageManager -Latest
+          }
           winget --version
           winget settings --enable LocalManifestFiles
           foreach ($package in $packages) {
