@@ -192,6 +192,12 @@ jobs:
     with:
       revision: ${{ needs.scoop.outputs.head }}
 
+  winget:
+    needs: [scoop, install]
+    uses: ./.github/workflows/wc_winget.yml
+    with:
+      revision: ${{ needs.scoop.outputs.head }}
+
   merge:
     name: 🪣 Merge tested packages
     needs: [scoop, install]

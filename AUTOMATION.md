@@ -137,6 +137,19 @@ revision. GitHub runs the bucket workflow directly without the central bot token
 or a polling runner. Both base and head must still match. Microsoft Store
 review and Scoop do not wait for each other's approval.
 
+## WinGet manifests
+
+After the Windows install test, [WinGet](.github/workflows/wc_winget.yml) reads
+the same Scoop commit. Each portable ZIP gets its own manifest set and the
+product site's verified privacy link. The `winget-manifests` artifact is for
+review, not publication. Submit one version of one package per Microsoft PR.
+No separate product list or publishing token is needed.
+
+In the WinGet fork, download the checked files into the manifest tree with
+`gh run download RUN_ID -R YunaBraska/YunaBraska -n winget-manifests -D manifests`.
+Select only the new package version and run `winget validate --manifest VERSION_FOLDER`
+on Windows before opening or updating its PR.
+
 ## Microsoft Store updates
 
 The first scheduled dispatch records Windows run IDs and previous tags for two days.

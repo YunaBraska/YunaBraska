@@ -1,0 +1,94 @@
+name: Prepare WinGet manifests
+
+on:
+  workflow_call:
+    inputs:
+      revision:
+        description: Exact Scoop bucket commit tested on Windows.
+        required: true
+        type: string
+  pull_request:
+    paths: [.github/workflows/wc_winget.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: YunaBraska/scoop-bucket
+          ref: ${{ inputs.revision || 'main' }}
+          sparse-checkout: bucket
+          persist-credentials: false
+      - name: Generate manifests from the tested Windows archives
+        id: generate
+        shell: ruby {0}
+        run: |
+          require "date"
+          require "fileutils"
+          require "json"
+          require "yaml"
+
+          schema = "1.28.0"
+          Dir.glob("bucket/*.json").each do |path|
+            pkg = JSON.parse(File.read(path))
+            slug = File.basename(path, ".json")
+            source = pkg.fetch("checkver").fetch("github")
+            repo = source[%r{\Ahttps://github\.com/YunaBraska/([\w.-]+)\z}, 1]
+            abort "Wrong source repository: #{path}" unless repo && repo.downcase == slug
+            home = pkg.fetch("homepage")
+            abort "Wrong product page: #{path}" unless home == "https://yunabraska.github.io/#{repo}/"
+            version = pkg.fetch("version")
+            date = Date.strptime(version, "%Y.%m.%d")
+            abort "Not a stable tag: #{path}" unless version == "#{date.year}.#{date.month}.#{date.day}"
+            zip = pkg.fetch("architecture").fetch("64bit")
+            exe, title = zip.fetch("shortcuts").fetch(0)
+            name = title.delete(" ")
+            abort "Invalid package name: #{path}" unless name.match?(/\A[A-Za-z0-9-]+\z/) && slug == name.downcase
+            prefix = "#{source}/releases/download/#{version}/"
+            abort "Unexpected archive: #{path}" unless zip.fetch("url").match?(%r{\A#{Regexp.escape(prefix)}[\w.-]+\.zip\z})
+            abort "Missing SHA256: #{path}" unless zip.fetch("hash").match?(/\A[0-9a-f]{64}\z/i)
+
+            id = "NanoNative.#{name}"
+            folder = "manifests/n/NanoNative/#{name}/#{version}"
+            FileUtils.mkdir_p(folder)
+            write = lambda do |suffix, type, fields|
+              data = {"PackageIdentifier" => id, "PackageVersion" => version}.merge(fields)
+              data.update("ManifestType" => type, "ManifestVersion" => schema)
+              header = "# yaml-language-server: $schema=https://aka.ms/winget-manifest.#{type}.#{schema}.schema.json"
+              yaml = YAML.dump(data, line_width: -1).delete_prefix("---\n")
+              File.binwrite("#{folder}/#{id}#{suffix}.yaml", "#{header}\n\n#{yaml}".gsub("\n", "\r\n"))
+            end
+            write.call("", "version", "DefaultLocale" => "en-US")
+            write.call(".locale.en-US", "defaultLocale",
+              "PackageLocale" => "en-US", "Publisher" => "NanoNative", "PrivacyUrl" => "#{home}privacy.html",
+              "PackageName" => name, "PackageUrl" => home, "License" => pkg.fetch("license"),
+              "LicenseUrl" => "#{source}/blob/#{version}/LICENSE", "ShortDescription" => pkg.fetch("description"),
+              "ReleaseNotesUrl" => "#{source}/releases/tag/#{version}")
+            write.call(".installer", "installer", "InstallerType" => "zip", "NestedInstallerType" => "portable",
+              "NestedInstallerFiles" => [{"RelativeFilePath" => exe.tr("\\", "/"), "PortableCommandAlias" => slug}],
+              "Installers" => [{"Architecture" => "x64", "InstallerUrl" => zip["url"], "InstallerSha256" => zip["hash"].upcase}])
+          end
+      - name: Check each generated privacy link before retaining manifests
+        id: privacy
+        shell: ruby -ryaml {0}
+        run: |
+          locales = Dir.glob("manifests/**/*.locale.en-US.yaml")
+          abort "Missing WinGet locales" if locales.empty?
+          locales.each do |file|
+            locale = YAML.safe_load(File.read(file))
+            url = locale.fetch("PrivacyUrl")
+            abort "Wrong privacy page: #{file}" unless url == locale.fetch("PackageUrl") + "privacy.html"
+            status = IO.popen(["curl", "-fsS", "--max-time", "20", "-o", "/dev/null", "-w", "%{http_code}", url], &:read)
+            abort "Privacy page unavailable: #{url}" unless $?.success? && status == "200"
+          end
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: winget-manifests
+          path: manifests/
+          if-no-files-found: error
+          retention-days: 14
