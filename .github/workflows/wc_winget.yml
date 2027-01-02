@@ -118,12 +118,14 @@ jobs:
           }
           winget --version
           winget settings --enable LocalManifestFiles
+          # A new package has no catalog ID yet. Use its local manifest for removal
+          # and keep the unrelated Store source off this disposable runner.
+          winget source remove --name msstore
           foreach ($package in $packages) {
             $folder = $package.DirectoryName
             winget validate --manifest $folder
             winget install --manifest $folder --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
-            $id = $package.Name.Replace('.installer.yaml', '')
-            winget uninstall --id $id --exact --source winget --silent --disable-interactivity
+            winget uninstall --manifest $folder --silent --disable-interactivity
           }
 
   submit:
